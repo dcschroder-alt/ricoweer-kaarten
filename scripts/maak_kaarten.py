@@ -692,6 +692,8 @@ async def make_images() -> None:
               el.querySelectorAll('.rico5DayDivider').forEach(node => node.remove());
               const css=document.createElement('style');
               css.textContent=`
+                #ricoWidgetFacts .rico5DayRainRange{display:block;color:#28637f;
+                  font-size:11px;font-weight:750;line-height:1.35;margin-top:2px}
                 #ricoWidgetFacts .rico5DayFeels{display:block;color:#33617b;
                   font-size:11px;font-weight:750;line-height:1.35;margin-top:2px}
                 #ricoWidgetFacts #ricoExportEC46{margin:14px 9px 10px!important;
@@ -728,60 +730,53 @@ async def make_images() -> None:
               // Gebruik de echte regionale modelaantallen uit de scan indien beschikbaar.
               const cacheKey='rico-national-scan-v75-35punten';
               let pack=null;try{pack=JSON.parse(localStorage.getItem(cacheKey)||'null')}catch(e){}
-              let corrected=0;
-              const spread=values=>values.length>=2?Math.max(...values)-Math.min(...values):null;
+              let rainRanges=0, removedAgreement=0;
               const dailyRows=[...el.querySelectorAll('.rico5DayRow')];
-              for(const [lead,row] of dailyRows.entries()){
-                const status=row.querySelector('.rico5DayConfidence');
-                if(!status)continue;
+              const median=a=>{
+                const nums=a.filter(Number.isFinite).sort((x,y)=>x-y);
+                return nums.length?(nums.length%2?nums[(nums.length-1)/2]:
+                  (nums[nums.length/2-1]+nums[nums.length/2])/2):null;
+              };
+              const mm=n=>Number(n).toFixed(1).replace('.',',');
+              for(const row of dailyRows){
+                // Modelovereenstemming is op verzoek niet meer zichtbaar.
+                for(const status of row.querySelectorAll('.rico5DayConfidence')){
+                  status.remove();removedAgreement++;
+                }
+                // Neerslagrange: min/max van beschikbare MODELmedianen voor de
+                // drie Randstad-regio's. Geen ensemble-percentielen of locatierange.
                 const date=row.dataset.date;
-                // regionalModelData is scoped to the widget IIFE and therefore not
-                // callable from page.evaluate. Recalculate the SAME independent
-                // regional model medians using the validated cached daily scan.
-                let models=[];
                 const day=pack?.days?.find(d=>d.date===date);
-                const groups=new Map();
-                for(const p of (day?.pts||[])){
-                  if(!['Randstad-kust','Randstad-west','Randstad-oost'].includes(p?.point?.r))continue;
-                  for(const value of (p.modelVals||[])){
-                    if(!value?.model)continue;
-                    if(!groups.has(value.model))groups.set(value.model,[]);
-                    groups.get(value.model).push(value);
+                const grouped=new Map();
+                for(const point of (day?.pts||[])){
+                  if(!['Randstad-kust','Randstad-west','Randstad-oost'].includes(point?.point?.r))continue;
+                  for(const value of (point.modelVals||[])){
+                    const model=value?.model;
+                    if(!model || !Number.isFinite(Number(value.rain)) || value.rain==null)continue;
+                    if(!grouped.has(model))grouped.set(model,[]);
+                    grouped.get(model).push(Number(value.rain));
                   }
                 }
-                const median=a=>{
-                  const nums=a.filter(Number.isFinite).sort((a,b)=>a-b);
-                  return nums.length?nums.length%2?nums[Math.floor(nums.length/2)]:
-                    (nums[nums.length/2-1]+nums[nums.length/2])/2:null;
-                };
-                models=[...groups].map(([model,vals])=>({model,
-                    tx:median(vals.map(v=>v.tx)), rain:median(vals.map(v=>v.rain)),
-                    wind:median(vals.map(v=>v.wind)),gust:median(vals.map(v=>v.gust))}));
-                const measure=field=>models.map(m=>m[field]).filter(Number.isFinite);
-                const tx=measure('tx'),rain=measure('rain'),wind=measure('wind'),gust=measure('gust');
-                const n=tx.length,ts=spread(tx),rs=spread(rain),ws=spread(wind),gs=spread(gust);
-                if(n<2 || rain.length<2 || wind.length<2){
-                  status.textContent='🎯 Modelovereenstemming niet te bepalen · '+n+' temperatuurmodellen beschikbaar';
-                  status.dataset.level='redelijk';
-                  corrected++;continue;
+                const amounts=[...grouped.values()].map(median).filter(Number.isFinite);
+                const existing=row.querySelector('.rico5DayRainRange');
+                if(existing)existing.remove();
+                if(amounts.length>=2){
+                  const lo=Math.max(0,Math.min(...amounts));
+                  const hi=Math.max(lo,Math.max(...amounts));
+                  const target=row.querySelector('.rico5DayDescription');
+                  if(target){
+                    const line=document.createElement('small');
+                    line.className='rico5DayRainRange';
+                    line.textContent='💧 Neerslagrange '+mm(lo)+'–'+mm(hi)+' mm';
+                    line.title='Spreiding van de beschikbare deterministische neerslagmodellen, regionaal samengevat; niet de ensemblepluim.';
+                    const windRange=target.querySelector('.rico5DayWindRange');
+                    const range=target.querySelector('.rico5DayRange');
+                    const anchor=windRange||range||target.querySelector('.rico5DayWind');
+                    if(anchor)anchor.insertAdjacentElement('afterend',line);
+                    else target.appendChild(line);
+                    rainRanges++;
+                  }
                 }
-                const reasons=[];
-                if(ts>3.5)reasons.push('temperatuur');
-                if(rs>4)reasons.push('neerslag');
-                if(ws>18)reasons.push('wind');
-                if(gs!==null&&gs>25&&!reasons.includes('wind'))reasons.push('windstoten');
-                // Overeenstemming is de modelspreiding; beschikbaarheid is een
-                // apart gegeven. Een klein aantal modellen leidt niet vanzelf
-                // tot 'lage overeenstemming' of 'hoge zekerheid'.
-                const agreementLow=ts>5||rs>12||ws>30||(lead>=7&&ts>3.5);
-                const agreementGood=ts<=2.5&&rs<=4&&ws<=18;
-                const label=agreementLow?'laag':agreementGood?'goed':'redelijk';
-                const reason=reasons.length?' · spreiding vooral in '+reasons.slice(0,2).join(' en '):'';
-                status.textContent='🎯 Modelovereenstemming '+label+' · '+n+' modellen beschikbaar'+reason;
-                status.dataset.level=agreementLow?'laag':agreementGood?'hoog':'redelijk';
-                status.title=n+' temperatuurmodellen, '+rain.length+' neerslagmodellen, '+wind.length+
-                  ' windmodellen. Ensemblebeschikbaarheid staat los van deze deterministische modelvergelijking.';
-                corrected++;
               }
               let count=0;
               for(const row of el.querySelectorAll('.rico5DayRow')){
@@ -796,7 +791,7 @@ async def make_images() -> None:
                 line.textContent='🌬️ Voelt als '+Math.round(chill)+'°';
                 target.appendChild(line);count++;
               }
-              return {feelsDays:count,confidenceCorrected:corrected,dividerRemoved:true};
+              return {feelsDays:count,agreementRemoved:removedAgreement,rainRanges,dividerRemoved:true};
             }""")
             print('WordPress dagpresentatie:',presentation,flush=True)
             print('EC46 diagnose:',json.dumps(ec46,ensure_ascii=False),flush=True)
@@ -1466,24 +1461,18 @@ async def make_images() -> None:
                let plume=null;
                if(plumeImageUrl){try{plume=new Image();plume.src=plumeImageUrl;await plume.decode()}catch(e){plume=null}}
               if(ec46Lines.length){lines.push(wrap('EC46 · vooruitblik week 2–6'));for(const t of ec46Lines)lines.push(wrap(t));}
-              // Dagelijkse modelzekerheid blijft beschikbaar in de PNG.
-              // De oude tekstuele weerkansen zijn bewust verwijderd; de
-              // ensemblepluimen zijn nu de visuele kansweergave.
-              const confidence=[...document.querySelectorAll('#ricoWidgetFacts .rico5DayRow')].map(node=>{
-                 const c=node.querySelector('.rico5DayConfidence');
-                 const range=node.querySelector('.rico5DayRange');
-                 const windRange=node.querySelector('.rico5DayWindRange');
-                 const reason=node.querySelector('.rico5DayReason');
-                 const feels=node.querySelector('.rico5DayFeels');
-                 return c?`${node.dataset.date.slice(5)}: ${range?.textContent.trim()||''} · ${windRange?.textContent.trim()||''} · ${c.textContent.replace('🎯 ','').trim()}${reason?' · '+reason.textContent.trim():''}${feels?' · '+feels.textContent.trim():''}`:'';
-              }).filter(Boolean);
-              if(confidence.length){
-                lines.push(wrap('Modelrange maxima, windrange en belangrijkste onzekerheid per beschikbare dag:'));
-                for(let i=0;i<confidence.length;i+=2)lines.push(wrap(confidence.slice(i,i+2).join('  |  ')));
-              }
-              if(confidence.length!==10){
-                console.warn('PNG: niet alle dagelijkse zekerheidsregels aanwezig; bestaande dagverwachting behouden',
-                  {confidenceDays:confidence.length});
+              // Alleen de bruikbare model- en neerslagranges, zonder
+              // modelovereenstemming. Deze regels komen ook in de lange PNG.
+              const ranges=[...document.querySelectorAll('#ricoWidgetFacts .rico5DayRow')].map(node=>{
+                const model=node.querySelector('.rico5DayRange')?.textContent.trim()||'';
+                const wind=node.querySelector('.rico5DayWindRange')?.textContent.trim()||'';
+                const rain=node.querySelector('.rico5DayRainRange')?.textContent.trim()||'';
+                const feels=node.querySelector('.rico5DayFeels')?.textContent.trim()||'';
+                return [node.dataset.date.slice(5),model,wind,rain,feels].filter(Boolean).join(' · ');
+              });
+              if(ranges.some(x=>x.includes('range'))){
+                lines.push(wrap('Dagelijkse model-, wind- en neerslagspreiding:'));
+                for(let i=0;i<ranges.length;i+=2)lines.push(wrap(ranges.slice(i,i+2).join('  |  ')));
               }
               const headingHeight=Math.round(58*scale);
               const textHeight=lines.reduce((n,l)=>n+l.length*lineHeight+Math.round(19*scale),0);
