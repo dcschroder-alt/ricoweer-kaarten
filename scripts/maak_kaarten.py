@@ -1392,6 +1392,54 @@ async def make_images() -> None:
             print('Randstad-weerbericht:',json.dumps(narrative,ensure_ascii=False),flush=True)
             if narrative['words'] < 25 or narrative['words'] > 145:
                 raise RuntimeError('Randstad-weerbericht buiten de afgesproken lengte.')
+            # Visuele vijfdaagse boven de uitgebreide Randstad-10-daagse.
+            # Alleen reeds gevalideerde DAG-waarden; geen API-calls of uurmix.
+            strip_info = await forecast.evaluate(r"""root => {
+              const rows=[...root.querySelectorAll('.rico5DayRow')].slice(0,5);
+              if(rows.length!==5)throw Error('Geen vijf volledige Randstad-dagen voor de overzichtsstrook');
+              const number=(node,key)=>{const raw=node.dataset[key];return raw==null||raw===''?null:Number(raw)};
+              const symbol=(type,rain)=>{
+                const t=(type||'').toLowerCase();
+                if(/onweer/.test(t))return '⛈️';
+                if(/sneeuw/.test(t))return '🌨️';
+                if(/regenachtig|regen/.test(t)||Number.isFinite(rain)&&rain>=3)return '🌧️';
+                if(/bui/.test(t)||Number.isFinite(rain)&&rain>=1)return '🌦️';
+                if(/zonnig|veel zon/.test(t))return '☀️';
+                if(/vrij zonnig/.test(t))return '🌤️';
+                if(/zon/.test(t))return '⛅';
+                if(/mist|nevel/.test(t))return '🌫️';
+                return '☁️';
+              };
+              const header=document.createElement('section');header.id='ricoExportRandstadFiveStrip';
+              header.setAttribute('aria-label','Randstad: vijf dagen in een oogopslag');
+              header.style.cssText='box-sizing:border-box;margin:9px 8px 12px;padding:12px 10px 13px;border-radius:13px;border:1px solid #c3dceb;background:#f7fbff;font:13px Arial,sans-serif;color:#164b6d';
+              const title=document.createElement('div');title.textContent='Randstad · 5 dagen in één oogopslag';
+              title.style.cssText='font-size:15px;font-weight:850;color:#07527a;margin:0 0 9px';header.appendChild(title);
+              const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px';
+              const data=[];
+              for(const row of rows){
+                const date=row.dataset.date,max=number(row,'max'),min=number(row,'min'),rain=number(row,'rain');
+                if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||![max,min].every(Number.isFinite))throw Error('Onvolledige dagwaarde in Randstad-strook');
+                const dayName=new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',timeZone:'UTC'}).format(new Date(date+'T12:00:00Z')).replace('.','');
+                const ico=symbol(row.dataset.type,rain);
+                const item=document.createElement('div');
+                item.style.cssText='box-sizing:border-box;text-align:center;min-width:0;padding:9px 1px 8px;border:1px solid #d6e7f3;border-radius:10px;background:#fff';
+                const dateEl=document.createElement('div');dateEl.textContent=dayName;dateEl.style.cssText='font-size:11px;font-weight:800;color:#4f6b7f;white-space:nowrap';
+                const icon=document.createElement('div');icon.textContent=ico;icon.style.cssText='font-size:25px;line-height:1.4;margin:2px 0';
+                const hi=document.createElement('div');hi.textContent=`${Math.round(max)}°`;hi.style.cssText='font-size:26px;line-height:1.1;font-weight:900;color:#c33c36';
+                const lo=document.createElement('div');lo.textContent=`${Math.round(min)}°`;lo.style.cssText='font-size:17px;line-height:1.35;font-weight:750;color:#1977b7';
+                item.append(dateEl,icon,hi,lo);grid.appendChild(item);
+                data.push({date,max,min,rain,type:row.dataset.type||'',symbol:ico,day:dayName});
+              }
+              header.appendChild(grid);
+              const footer=document.createElement('div');footer.textContent='Rood: maximum · blauw: minimum · de uitgebreide 10-daagse volgt hieronder';
+              footer.style.cssText='font-size:10px;color:#54748b;margin-top:9px;line-height:1.35';header.appendChild(footer);
+              const intro=root.querySelector('#ricoExportRandstadNarrative');
+              if(!intro||!intro.parentNode)throw Error('Randstad-weerbericht ontbreekt vóór overzichtsstrook');
+              intro.parentNode.insertBefore(header,intro);
+              return {days:data,created:true};
+            }""")
+            print('Randstad-vijfdaagse strook:', len(strip_info['days']),'dagen uit gevalideerde dagscan',flush=True)
             compact_file=OUT/'randstad-5dagen.png'
             await forecast.screenshot(path=str(compact_file),type='png',animations='disabled',timeout=50000)
             if compact_file.stat().st_size<12000:
@@ -1433,7 +1481,7 @@ async def make_images() -> None:
             # Plaats hetzelfde weerbericht ook BOVEN de volledige Randstad-PNG.
             # Zo toont de bestaande WordPress-URL randstad-10dagen.png de tekst.
             # Compositie gebeurt lokaal in de browser; geen extra weer-API-calls.
-            combined_url = await widget_page.evaluate(r"""async ({imageUrl, text, plumeImageUrl}) => {
+            combined_url = await widget_page.evaluate(r"""async ({imageUrl, text, plumeImageUrl, fiveDays}) => {
               const image = new Image();
               image.src = imageUrl;
               await image.decode();
@@ -1478,24 +1526,53 @@ async def make_images() -> None:
                 lines.push(wrap('Dagelijkse model-, wind- en neerslagspreiding:'));
                 for(let i=0;i<ranges.length;i+=2)lines.push(wrap(ranges.slice(i,i+2).join('  |  ')));
               }
+              const stripHeight=Math.round(191*scale);
               const headingHeight=Math.round(58*scale);
               const textHeight=lines.reduce((n,l)=>n+l.length*lineHeight+Math.round(19*scale),0);
               const chartHeight=plume?Math.round(inner*plume.naturalHeight/plume.naturalWidth):0;
-               const topHeight=pad+headingHeight+textHeight+pad+(chartHeight?chartHeight+pad:0);
+               const topHeight=pad+headingHeight+stripHeight+textHeight+pad+(chartHeight?chartHeight+pad:0);
               canvas.width=width;canvas.height=topHeight+image.naturalHeight;
               ctx.fillStyle='#eaf4fa';ctx.fillRect(0,0,width,topHeight);
               ctx.fillStyle='#07527a';ctx.font=`bold ${Math.round(34*scale)}px Arial`;
               ctx.fillText('Weerbericht Randstad',pad,pad+Math.round(32*scale));
+              // Compacte vijfdaagse strook uit exact dezelfde gevalideerde
+              // dagrijen. Geen ensemble-/uurwaarden en geen nieuwe API-calls.
+              const stripTop=pad+headingHeight-Math.round(7*scale);
+              ctx.fillStyle='#f6fbff';ctx.strokeStyle='#c5ddea';ctx.lineWidth=Math.max(1,scale);
+              ctx.beginPath();ctx.roundRect(pad,stripTop,inner,stripHeight-Math.round(11*scale),Math.round(13*scale));ctx.fill();ctx.stroke();
+              ctx.fillStyle='#07527a';ctx.font=`bold ${Math.round(20*scale)}px Arial`;
+              ctx.fillText('Komende 5 dagen in één oogopslag',pad+Math.round(15*scale),stripTop+Math.round(29*scale));
+              const days=Array.isArray(fiveDays)?fiveDays:[];
+              if(days.length!==5)throw new Error('Vijfdaagse strook mist gevalideerde dagwaarden');
+              const gap=Math.round(7*scale), inset=Math.round(13*scale);
+              const cardWidth=(inner-2*inset-4*gap)/5;
+              const cardTop=stripTop+Math.round(40*scale),cardHeight=Math.round(113*scale);
+              const centre=(i)=>pad+inset+i*(cardWidth+gap)+cardWidth/2;
+              for(let i=0;i<5;i++){
+                const d=days[i],x=pad+inset+i*(cardWidth+gap),cx=centre(i);
+                if(!Number.isFinite(d.max)||!Number.isFinite(d.min))throw new Error('Ongeldige temperatuur in overzichtsstrook');
+                ctx.fillStyle='#ffffff';ctx.strokeStyle='#d4e6f1';
+                ctx.beginPath();ctx.roundRect(x,cardTop,cardWidth,cardHeight,Math.round(9*scale));ctx.fill();ctx.stroke();
+                ctx.textAlign='center';ctx.fillStyle='#527188';ctx.font=`bold ${Math.round(16*scale)}px Arial`;
+                ctx.fillText(String(d.day),cx,cardTop+Math.round(19*scale));
+                ctx.font=`${Math.round(27*scale)}px Arial`;ctx.fillText(String(d.symbol||'☁️'),cx,cardTop+Math.round(51*scale));
+                ctx.font=`bold ${Math.round(30*scale)}px Arial`;ctx.fillStyle='#c33c36';
+                ctx.fillText(`${Math.round(d.max)}°`,cx,cardTop+Math.round(86*scale));
+                ctx.font=`bold ${Math.round(19*scale)}px Arial`;ctx.fillStyle='#1977b7';
+                ctx.fillText(`${Math.round(d.min)}°`,cx,cardTop+Math.round(105*scale));
+              }
+              ctx.textAlign='left';ctx.fillStyle='#59768a';ctx.font=`${Math.round(13*scale)}px Arial`;
+              ctx.fillText('Maxima rood · minima blauw · details per dag hieronder',pad+inset,stripTop+stripHeight-Math.round(17*scale));
               ctx.fillStyle='#17445f';ctx.font=`${Math.round(23*scale)}px Arial`;
-              let y=pad+headingHeight;
+              let y=pad+headingHeight+stripHeight;
               for(const group of lines){
                 for(const line of group){ctx.fillText(line,pad,y);y+=lineHeight;}
                 y+=Math.round(19*scale);
               }
-              if(plume)ctx.drawImage(plume,pad,pad+headingHeight+textHeight,inner,chartHeight);
+              if(plume)ctx.drawImage(plume,pad,pad+headingHeight+stripHeight+textHeight,inner,chartHeight);
               ctx.drawImage(image,0,topHeight);
               return canvas.toDataURL('image/png');
-            }""", {'imageUrl':big['dataUrl'],'text':narrative['text'],'plumeImageUrl':plume_image_url})
+            }""", {'imageUrl':big['dataUrl'],'text':narrative['text'],'plumeImageUrl':plume_image_url,'fiveDays':strip_info['days']})
             if not combined_url.startswith('data:image/png;base64,'):
                 raise RuntimeError('Volledige Randstad-PNG met weerbericht is ongeldig.')
             big_bytes = base64.b64decode(combined_url.split(',',1)[1], validate=True)
