@@ -737,7 +737,8 @@ async def make_images() -> None:
                 return nums.length?(nums.length%2?nums[(nums.length-1)/2]:
                   (nums[nums.length/2-1]+nums[nums.length/2])/2):null;
               };
-              const mm=n=>Number(n).toFixed(1).replace('.',',');
+              // Alleen de zichtbare Randstad-neerslagrange afronden; berekening blijft exact.
+              const mm=n=>String(Math.round(Number(n)));
               for(const row of dailyRows){
                 // Modelovereenstemming is op verzoek niet meer zichtbaar.
                 for(const status of row.querySelectorAll('.rico5DayConfidence')){
@@ -767,7 +768,10 @@ async def make_images() -> None:
                   if(target){
                     const line=document.createElement('small');
                     line.className='rico5DayRainRange';
-                    line.textContent='💧 Neerslagrange '+mm(lo)+'–'+mm(hi)+' mm';
+                    const lowRounded=mm(lo), highRounded=mm(hi);
+                    line.textContent='💧 Neerslagrange '+(lowRounded===highRounded
+                      ? (hi>0 && Number(highRounded)===0 ? 'circa 0 mm' : lowRounded+' mm')
+                      : lowRounded+'–'+highRounded+' mm');
                     line.title='Spreiding van de beschikbare deterministische neerslagmodellen, regionaal samengevat; niet de ensemblepluim.';
                     const windRange=target.querySelector('.rico5DayWindRange');
                     const range=target.querySelector('.rico5DayRange');
