@@ -420,179 +420,61 @@ async def make_images() -> None:
             # dagrijen samengesteld: geen nieuwe API-calls of uurlijkse maxima.
             # V10.4: periodeanalyse met gevalideerde omslagmomenten en natuurlijkere tekst.
             narrative = await forecast.evaluate(r"""el => {
-  const rows=[...el.querySelectorAll('.rico5DayRow')].map(node=>{
-    const v=k=>node.dataset[k];
-    const num=k=>v(k)==null||v(k)===''?null:Number(v(k));
-    const description=(node.innerText||'').split('\n').map(x=>x.trim()).find(x=>/onweer|sneeuw|regenachtig|regen|buien|bui|zon|bewolk|grijs|mist|droog/i.test(x))||'';
-    return {date:v('date'),type:(v('type')||description).toLowerCase(),max:num('max'),min:num('min'),rain:num('rain'),sun:num('sun')};
+  const nodes=[...el.querySelectorAll('.rico5DayRow')].slice(0,7);
+  if(nodes.length!==7)throw Error('Zeven Randstaddagen ontbreken');
+  const rows=nodes.map(node=>{
+    const v=k=>node.dataset[k], n=k=>v(k)==null||v(k)===''?null:Number(v(k));
+    return {date:v('date'),type:String(v('type')||'').toLowerCase(),max:n('max'),min:n('min'),rain:n('rain'),sun:n('sun')};
   });
-  if(rows.length!==10||rows.some(r=>!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.date)||!Number.isFinite(r.max)))throw Error('Onvolledige dagwaarden voor weerbericht');
+  if(rows.some(r=>!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.date)||!Number.isFinite(r.max)))throw Error('Ongeldige Randstaddag in weertekst');
   const day=r=>new Intl.DateTimeFormat('nl-NL',{weekday:'long',timeZone:'UTC'}).format(new Date(r.date+'T12:00:00Z'));
-  const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
-  const round=n=>Math.round(n);
-  const hasRain=r=>Number.isFinite(r.rain);
-  const hasSun=r=>Number.isFinite(r.sun);
-  const kind=r=>{
-    const s=r.type;
-    if(/onweer/.test(s))return 'onweer';
-    if(/sneeuw/.test(s))return 'sneeuw';
-    if(/regenachtig|regen/.test(s))return 'regen';
-    if(/bui/.test(s))return 'buien';
-    if(/zonnig|veel zon/.test(s))return 'zon';
-    if(/zon/.test(s))return 'zonwolken';
-    if(/bewolk|grijs/.test(s))return 'bewolkt';
-    return 'onbekend';
-  };
-  // Neerslaghoeveelheid en dagsymbool samen beoordelen. Een bui-icoon met
-  // 0,6 mm is geen langdurig natte dag; 9 mm regen evenmin een droge dag.
-  const wetScore=r=>{
-    if(hasRain(r)){
-      if(r.rain>=8)return 3;
-      if(r.rain>=3)return 2;
-      if(r.rain>=1)return 1;
-      return 0;
-    }
-    return kind(r)==='regen'?2:['buien','onweer','sneeuw'].includes(kind(r))?1:0;
-  };
-  const dry=r=>wetScore(r)===0;
-  const veryWet=r=>wetScore(r)>=2;
-  const brighter=r=>hasSun(r)?r.sun>=3:['zon','zonwolken'].includes(kind(r));
-  const sunny=r=>hasSun(r)?r.sun>=5:kind(r)==='zon';
-  const tempRange=arr=>{const v=arr.map(r=>round(r.max));const lo=Math.min(...v),hi=Math.max(...v);return lo===hi?`${lo} graden`:hi-lo===1?`${lo} of ${hi} graden`:`tussen ${lo} en ${hi} graden`;};
-  // Redactionele daganalyse: de tekst volgt de feitelijke dagvolgorde.
-  // Geen afgeleide zekerheid uit simpele groepsgemiddelden en geen herhaalde
-  // standaardzinnen over 'de daaropvolgende dagen'.
-  const today=rows[0],tomorrow=rows[1];
-  const maxText=r=>`${round(r.max)} ${round(r.max)===1?'graad':'graden'}`;
-  const rainText=r=>hasRain(r)?`${Math.round(r.rain)} mm`:'';
-  const summarize=r=>{
-    const w=wetScore(r);
-    if(w>=3)return `is het regenachtig, met ongeveer ${rainText(r)} neerslag`;
-    if(w===2)return `valt er regen, naar verwachting circa ${rainText(r)}`;
-    if(w===1)return kind(r)==='buien'?'komen enkele buien voor':'kan af en toe regen vallen';
-    if(sunny(r))return 'is het zonnig en overwegend droog';
-    if(brighter(r))return 'zijn er perioden met zon en blijft het overwegend droog';
-    if(kind(r)==='bewolkt')return 'overheerst de bewolking en blijft het grotendeels droog';
-    return 'blijft het overwegend droog';
-  };
-  const trend=(a,b)=>{const d=round(b.max)-round(a.max);return d>=3?'duidelijk zachter':d>=1?'iets zachter':d<=-3?'duidelijk kouder':d<=-1?'iets kouder':'';};
-  const first=`${cap(day(today))} ${summarize(today)}. Het wordt ${maxText(today)}.`;
-  const diff=trend(today,tomorrow);
-  const second=`${cap(day(tomorrow))} ${summarize(tomorrow)}. Het wordt ${maxText(tomorrow)}${diff?', '+diff+' dan '+day(today):''}.`;
-  const sameStart=kind(today)===kind(tomorrow)&&wetScore(today)===wetScore(tomorrow)&&Math.abs(round(today.max)-round(tomorrow.max))<=2;
-  const bothDescription=wetScore(today)>=2?'valt er regen':
-    wetScore(today)===1?'is er kans op enkele buien':
-    sunny(today)?'is het zonnig en overwegend droog':
-    brighter(today)?'zijn er zonnige perioden en blijft het overwegend droog':
-    'blijft het overwegend droog, met veel bewolking';
-  const pairMin=Math.min(round(today.max),round(tomorrow.max)),pairMax=Math.max(round(today.max),round(tomorrow.max));
-  const pairTemp=pairMin===pairMax?`Het wordt op beide dagen ${pairMin} graden.`:`De maxima liggen tussen ${pairMin} en ${pairMax} graden.`;
-  const p1=sameStart?`${cap(day(today))} en ${day(tomorrow)} ${bothDescription}. ${pairTemp}`:`${first} ${second}`;
-
-  const nlToday=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const future=rows.filter(r=>r.date>nlToday);
-  const mid=rows.slice(2,6),later=rows.slice(6);
-  const heavy=mid.filter(r=>wetScore(r)>=2);
-  const midWet=mid.filter(r=>wetScore(r)>=1);
-  const driest=mid.filter(r=>wetScore(r)===0);
-  let p2='';
-  if(heavy.length>=2){
-    const [a,b]=[heavy[0],heavy[heavy.length-1]];
-    if(heavy.length===2 && rows.indexOf(b)-rows.indexOf(a)===1){
-      p2=`${cap(day(a))} en ${day(b)} verlopen natter, met ongeveer ${rainText(a)} en ${rainText(b)} neerslag.`;
-    }else if(heavy.length>=3&&rows.indexOf(b)-rows.indexOf(a)===heavy.length-1){
-      p2=`Van ${day(a)} tot en met ${day(b)} wordt het regenachtig.`;
-    }else{
-      p2=`In het midden van de periode volgen meerdere regendagen, onder meer ${day(a)} en ${day(b)}.`;
-    }
-  }else if(heavy.length===1){
-    p2=`${cap(day(heavy[0]))} wordt een natte dag, met ongeveer ${rainText(heavy[0])} neerslag.`;
-  }else if(midWet.length>=2){
-    p2=`Van ${day(mid[0])} tot ${day(mid[mid.length-1])} is er af en toe kans op een bui, maar langdurige regen blijkt niet uit de dagwaarden.`;
-  }else if(mid.filter(sunny).length>=2){
-    p2='Ook halverwege de periode zijn er meerdere zonnige en droge dagen.';
-  }else if(driest.length>=3){
-    p2='Halverwege de periode blijft het op de meeste dagen droog, met afwisselend wolken en zon.';
-  }else{
-    p2='Halverwege de periode wisselen bewolking, droge momenten en plaatselijk een bui elkaar af.';
-  }
-  const wettest=mid.reduce((best,r)=>hasRain(r)&&(!best||r.rain>best.rain)?r:best,null);
-  if(wettest&&wettest.rain>=7&&!p2.includes(rainText(wettest)))p2+=` ${cap(day(wettest))} kan daarbij ongeveer ${rainText(wettest)} vallen.`;
-  const midMax=mid.map(r=>round(r.max));
-  if(Math.max(...midMax)-Math.min(...midMax)>=4){
-    const low=Math.min(...midMax),high=Math.max(...midMax);
-    p2+=` De maxima lopen in deze dagen uiteen van ${low} tot ${high} graden.`;
-  }
-  // Toekomstige nachtminima: de minimumtemperatuur van de actuele kalenderdag
-  // is doorgaans al opgetreden. Geen 'komende nacht' claim op basis daarvan.
-  const futureFrost=future.filter(r=>Number.isFinite(r.min)&&r.min<0);
-  const futureFrostEarly=futureFrost.filter(r=>rows.indexOf(r)<=5);
-  if(futureFrostEarly.length>=2){
-    const v=Math.min(...futureFrostEarly.map(r=>r.min));
-    p2+=` In sommige komende nachten kan het licht vriezen${v<=-5?', lokaal mogelijk matig':''}.`;
-  }
-
-  const firstLater=later[0],lastLater=later[later.length-1];
-  const lateWet=later.filter(r=>wetScore(r)>=2);
-  const lateShowers=later.filter(r=>wetScore(r)===1);
-  const lateDry=later.filter(r=>wetScore(r)===0);
-  let p3='';
-  if(lateWet.length>=2)p3='Later blijft het wisselvallig, met meerdere dagen waarop regen wordt berekend.';
-  else if(lateWet.length===1)p3=`Later kan het op ${day(lateWet[0])} opnieuw regenen.`;
-  else if(lateShowers.length>=2)p3='Later komen af en toe buien voor, afgewisseld met droge perioden.';
-  else if(lateDry.length>=3)p3='Verder vooruit overheersen de droge momenten, hoewel een plaatselijke bui mogelijk blijft.';
-  else p3='Verder vooruit blijft het weerbeeld afwisselend, met wolken en kans op een bui.';
-  const startMax=round(firstLater.max),endMax=round(lastLater.max),dLate=endMax-startMax;
-  if(dLate<=-3)p3+=` De temperatuur daalt daarbij van ongeveer ${startMax} naar ${endMax} graden.`;
-  else if(dLate>=3)p3+=` De temperatuur stijgt daarbij van ongeveer ${startMax} naar ${endMax} graden.`;
-  else{
-    const lo=Math.min(...later.map(r=>round(r.max))),hi=Math.max(...later.map(r=>round(r.max)));
-    if(hi-lo>=4)p3+=` De maxima schommelen tussen ${lo} en ${hi} graden.`;
-    else p3+=lo===hi?` De maxima liggen rond ${lo} graden.`:` De maxima liggen tussen ${lo} en ${hi} graden.`;
-  }
-  const laterFrost=futureFrost.filter(r=>rows.indexOf(r)>=6);
-  if(laterFrost.length>=2)p3+=' In enkele latere nachten laten de dagmodellen weer lichte vorst zien; de kans daarop is nog onzeker.';
-  p3+=' Vooral verder vooruit is de verwachting onzeker.';
-  const rainPeak=rows.slice(0,6).filter(r=>wetScore(r)>=2);
-  const nearCold=rows.slice(5).some(r=>r.max<=rows[0].max-3);
-  const headline=rainPeak.length>=2&&nearCold?'Eerst droog, daarna regen en later kouder':
-    rainPeak.length>=2?'Eerst droog, daarna een paar natte dagen':
-    nearCold?'Na een zacht begin geleidelijk kouder':
-    rows.slice(0,5).filter(sunny).length>=3?'Eerst veel zon, later onzekerder':
-    'Wolken, zon en soms regen in de Randstad';
-  // De overbodige zonnigste/natste-dagregels maken plaats voor drie Randstadpluimen.
-  el.querySelector('.rico5DaySummary')?.remove();
-  el.querySelector('.rico5DayHighlights')?.remove();
-  for(const node of el.querySelectorAll('div,p,small,span')){
-    if(node.children.length===0&&/Regionale dagmodelmix|Dag- en uurwaarden blijven gescheiden/i.test(node.textContent||'')){
-      const scan=el.dataset.scanSavedAt;
-      let stamp='';if(scan){const d=new Date(Number(scan));if(!isNaN(d))stamp=new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}).format(d);}
-      if(!stamp){const m=(node.textContent||'').match(/scan\s+([^·]+)/i);if(m)stamp=m[1].trim();}
-      node.textContent=`Laatste update: ${stamp||'actuele modelscan'} · Kaart © OpenStreetMap-bijdragers`;
-    }
-  }
-  const texts=[p1,p2,p3];
-  if(texts.some(x=>/undefined|NaN|null|  |\.\./i.test(x)))throw Error('Tekstcontrole: ongeldige zinsbouw of waarde');
-  const wordCount=texts.join(' ').trim().split(/\s+/).length;
-  if(wordCount<35||wordCount>160)throw Error('Tekstcontrole: lengte '+wordCount);
-  const box=document.createElement('section');box.id='ricoExportRandstadNarrative';box.setAttribute('aria-label','Automatisch weerbericht Randstad');
+  const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
+  const max=r=>Math.round(r.max), mm=r=>Math.round(r.rain||0);
+  const wet=r=>Number.isFinite(r.rain)?r.rain>=3:/regenachtig|regen/.test(r.type);
+  const showers=r=>Number.isFinite(r.rain)?r.rain>=.5:/bui/.test(r.type);
+  const sunny=r=>Number.isFinite(r.sun)?r.sun>=4:/zon/.test(r.type);
+  const cloud=r=>/bewolk|grijs/.test(r.type);
+  const description=r=>wet(r)?'regenachtig':showers(r)?'kans op buien':sunny(r)?'geregeld zon':cloud(r)?'veel bewolking':'overwegend droog';
+  const dateNL=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const first=rows[0],second=rows[1],later=rows.slice(2);
+  const a=cap(day(first)),b=day(second);
+  const firstLine=`${a} is het ${description(first)} en wordt het maximaal ${max(first)} graden. ${cap(b)} is het ${description(second)} bij ongeveer ${max(second)} graden.`;
+  const heavy=rows.map((r,i)=>({r,i})).filter(x=>wet(x.r));
+  const firstWet=heavy.find(x=>x.i>=2), lastWet=heavy.filter(x=>x.i>=2).at(-1);
+  const rainLine=firstWet?(`Vanaf ${day(firstWet.r)} wordt het ${description(firstWet.r)}.`+
+    (firstWet.r.rain>=5?` Er kan dan circa ${mm(firstWet.r)} mm regen vallen.`:'')+
+    (lastWet&&lastWet.i>firstWet.i?` Ook ${day(lastWet.r)} wijzen de dagmodellen op regen.`:'')):
+    (later.filter(showers).length>=2?'Verderop zijn er enkele dagen met kans op buien.':
+     later.filter(sunny).length>=2?'Ook daarna is er geregeld ruimte voor de zon.':'Ook daarna overheersen de droge momenten, afgewisseld met bewolking.');
+  const earlyTemp=(max(first)+max(second))/2;
+  const endTemp=(max(rows[5])+max(rows[6]))/2;
+  const trend=endTemp-earlyTemp>=2?'De temperatuur loopt in de loop van de week op.':
+    endTemp-earlyTemp<=-2?'Later in de week wordt het duidelijk kouder.':'De temperatuur verandert in de loop van de week niet sterk.';
+  const last=rows.slice(4), futureFrost=rows.slice(1).filter(r=>r.date>dateNL&&Number.isFinite(r.min)&&r.min<0);
+  const frost=futureFrost.length>=2?' In enkele nachten verder vooruit wijzen de dagmodellen op lichte vorst; dit blijft onzeker.':
+    futureFrost.length===1?' In een latere nacht is plaatselijk lichte vorst mogelijk, maar dat is nog onzeker.':'';
+  const lastMax=last.map(max);const low=Math.min(...lastMax),high=Math.max(...lastMax);
+  const range=low===high?`${low} graden`:`${low} tot ${high} graden`;
+  const laterLine=`${trend} In de laatste drie dagen liggen de maxima tussen ${low} en ${high} graden.`.replace(`tussen ${low} en ${high} graden`,range===`${low} graden`?`rond ${low} graden`:`tussen ${low} en ${high} graden`)+frost+' De verwachting voor deze termijn is nog onzeker.';
+  const texts=[firstLine,rainLine,laterLine];
+  if(texts.some(x=>/undefined|NaN|null|op tussen|\.\./i.test(x)))throw Error('Tekstcontrole mislukt');
+  const words=texts.join(' ').trim().split(/\s+/).length;
+  if(words<30||words>145)throw Error('Tekstlengte onjuist '+words);
+  const head=heavy.some(x=>x.i>=2)?(wet(first)||wet(second)?'Randstad: perioden met regen':'Randstad: eerst droger, later regenachtig'):
+    endTemp-earlyTemp<=-2?'Randstad: later kouder, met toenemende onzekerheid':
+    endTemp-earlyTemp>=2?'Randstad: later zachter, verwachting blijft onzeker':'Randstad: het weer van de komende zeven dagen';
+  el.querySelector('#ricoExportRandstadNarrative')?.remove();
+  const box=document.createElement('section');box.id='ricoExportRandstadNarrative';
   box.style.cssText='box-sizing:border-box;margin:9px 8px 12px;padding:14px 15px;background:#e6f2fa;border:1px solid #bfdbe9;border-radius:12px;color:#17445f;font:15px/1.52 Arial,sans-serif;overflow-wrap:break-word;';
-  const heading=document.createElement('div');heading.textContent=headline;heading.style.cssText='font-size:19px;line-height:1.25;font-weight:800;margin-bottom:9px;color:#07527a';box.appendChild(heading);
-  // De dagtekst ververst pas bij een nieuwe gevalideerde DAG-modelscan.
-  // De ECMWF/GFS-ensemblepluimen hebben een eigen ophaaltijd; geen uur- of
-  // ensemblewaarden gebruiken om dagmaxima of dagteksten stilzwijgend te vervangen.
+  const title=document.createElement('div');title.textContent=head;title.style.cssText='font-size:19px;line-height:1.25;font-weight:800;margin-bottom:9px;color:#07527a';box.appendChild(title);
   const scanMs=Number(el.dataset.scanSavedAt);
-  if(Number.isFinite(scanMs)&&scanMs>0){
-    const stamp=new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(scanMs));
-    const note=document.createElement('div');
-    note.textContent=`Dagverwachting: modelscan ${stamp} · pluimen hebben een eigen ophaaltijd`;
-    note.style.cssText='font-size:11px;line-height:1.4;color:#416981;margin:-2px 0 10px';
-    box.appendChild(note);
-  }
-  for(const str of texts){const p=document.createElement('p');p.textContent=str;p.style.cssText='margin:0 0 9px';box.appendChild(p);}
+  if(Number.isFinite(scanMs)&&scanMs>0){const meta=document.createElement('div');
+    meta.textContent='Dagverwachting: modelscan '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(scanMs))+' · pluimen hebben een eigen ophaaltijd';
+    meta.style.cssText='font-size:11px;color:#416981;margin:-2px 0 10px';box.appendChild(meta);}
+  for(const sentence of texts){const para=document.createElement('p');para.textContent=sentence;para.style.cssText='margin:0 0 9px';box.appendChild(para);}
   box.lastElementChild.style.marginBottom='0';
-  const firstRow=el.querySelector('.rico5DayRow');firstRow.parentNode.insertBefore(box,firstRow);
-  return {text:texts.join(' '),words:wordCount,firstType:today.type,firstCategory:kind(today)};
+  nodes[0].parentNode.insertBefore(box,nodes[0]);
+  return {text:texts.join(' '),words,days:rows.length};
 }""")
             # EC46: verse GitHub-browser heeft meestal geen localStorage-cache.
             # Gebruik de bestaande Ricoweer-functie; die hergebruikt cache indien aanwezig.
@@ -1394,13 +1276,8 @@ async def make_images() -> None:
               return {days:data,created:true};
             }""")
             print('Randstad-vijfdaagse strook:', len(strip_info['days']),'dagen uit gevalideerde dagscan',flush=True)
-            compact_file=OUT/'randstad-5dagen.png'
-            await forecast.screenshot(path=str(compact_file),type='png',animations='disabled',timeout=50000)
-            if compact_file.stat().st_size<12000:
-                raise RuntimeError('Randstad 10-daagse PNG lijkt leeg; publicatie gestopt.')
-            # Ook een logisch benoemde URL; de bestaande WordPress-afbeelding blijft werken.
-            (OUT/'randstad-10dagen-compact.png').write_bytes(compact_file.read_bytes())
-            print(f'Compacte Randstad-10-daagse gemaakt: {compact_file.name} ({compact_file.stat().st_size} bytes)',flush=True)
+
+            # PNG-captures volgen na de nationale kaart en het terugbrengen tot zeven dagregels.
             # V101.0: publiceer ook de volledige Randstad 10-daagse uit DEZELFDE
             # landelijke scan als de widget. Geen tweede ophaalronde, geen andere
             # modelrun en geen terugval op niet-regionale Houten-daggegevens.
@@ -1432,110 +1309,10 @@ async def make_images() -> None:
                         raise RuntimeError(f'Randstadkaart en widget verschillen op {a.get("date")} veld {field}: {a.get(field)} vs {b.get(field)}.')
             if not str(big['dataUrl']).startswith('data:image/png;base64,'):
                 raise RuntimeError('De Randstad 10-daagse leverde geen geldige PNG.')
-            # Plaats hetzelfde weerbericht ook BOVEN de volledige Randstad-PNG.
-            # Zo toont de bestaande WordPress-URL randstad-10dagen.png de tekst.
-            # Compositie gebeurt lokaal in de browser; geen extra weer-API-calls.
-            combined_url = await widget_page.evaluate(r"""async ({imageUrl, text, plumeImageUrl, fiveDays}) => {
-              const image = new Image();
-              image.src = imageUrl;
-              await image.decode();
-              const width = image.naturalWidth;
-              const scale = width / 1000;
-              const canvas = document.createElement('canvas');
-              const ctx = canvas.getContext('2d');
-              const pad = Math.round(32*scale);
-              const inner = width-2*pad;
-              const lineHeight = Math.round(30*scale);
-              const paragraphs = text.split(/(?<=\.)\s+(?=[A-Z])/); // unused: preserve original text
-              const original = document.getElementById('ricoExportRandstadNarrative');
-              const ptexts = [...(original?.querySelectorAll('p')||[])].map(p=>p.textContent);
-              const ec46=document.getElementById('ricoExportEC46');
-              const ec46Lines=ec46?[...ec46.querySelectorAll('.ricoEC46Week')].map(x=>x.querySelector('.ricoEC46Main')?.textContent||''):[];
-              if(ptexts.length!==3)throw new Error('Weerbericht ontbreekt bij PNG-compositie');
-              ctx.font=`${Math.round(23*scale)}px Arial`;
-              function wrap(str){
-                const result=[];let line='';
-                for(const word of str.split(/\s+/)){
-                  const candidate=line?line+' '+word:word;
-                  if(ctx.measureText(candidate).width>inner && line){result.push(line);line=word;}
-                  else line=candidate;
-                }
-                if(line)result.push(line);
-                return result;
-              }
-              const lines=ptexts.map(wrap);
-               let plume=null;
-               if(plumeImageUrl){try{plume=new Image();plume.src=plumeImageUrl;await plume.decode()}catch(e){plume=null}}
-              if(ec46Lines.length){lines.push(wrap('EC46 · vooruitblik week 2–6'));for(const t of ec46Lines)lines.push(wrap(t));}
-              // Alleen de bruikbare model- en neerslagranges, zonder
-              // modelovereenstemming. Deze regels komen ook in de lange PNG.
-              const ranges=[...document.querySelectorAll('#ricoWidgetFacts .rico5DayRow')].map(node=>{
-                const model=node.querySelector('.rico5DayRange')?.textContent.trim()||'';
-                const wind=node.querySelector('.rico5DayWindRange')?.textContent.trim()||'';
-                const rain=node.querySelector('.rico5DayRainRange')?.textContent.trim()||'';
-                const feels=node.querySelector('.rico5DayFeels')?.textContent.trim()||'';
-                return [node.dataset.date.slice(5),model,wind,rain,feels].filter(Boolean).join(' · ');
-              });
-              if(ranges.some(x=>x.includes('range'))){
-                lines.push(wrap('Dagelijkse model-, wind- en neerslagspreiding:'));
-                for(let i=0;i<ranges.length;i+=2)lines.push(wrap(ranges.slice(i,i+2).join('  |  ')));
-              }
-              const stripHeight=Math.round(191*scale);
-              const headingHeight=Math.round(58*scale);
-              const textHeight=lines.reduce((n,l)=>n+l.length*lineHeight+Math.round(19*scale),0);
-              const chartHeight=plume?Math.round(inner*plume.naturalHeight/plume.naturalWidth):0;
-               const topHeight=pad+headingHeight+stripHeight+textHeight+pad+(chartHeight?chartHeight+pad:0);
-              canvas.width=width;canvas.height=topHeight+image.naturalHeight;
-              ctx.fillStyle='#eaf4fa';ctx.fillRect(0,0,width,topHeight);
-              ctx.fillStyle='#07527a';ctx.font=`bold ${Math.round(34*scale)}px Arial`;
-              ctx.fillText('Weerbericht Randstad',pad,pad+Math.round(32*scale));
-              // Compacte vijfdaagse strook uit exact dezelfde gevalideerde
-              // dagrijen. Geen ensemble-/uurwaarden en geen nieuwe API-calls.
-              const stripTop=pad+headingHeight-Math.round(7*scale);
-              ctx.fillStyle='#f6fbff';ctx.strokeStyle='#c5ddea';ctx.lineWidth=Math.max(1,scale);
-              ctx.beginPath();ctx.roundRect(pad,stripTop,inner,stripHeight-Math.round(11*scale),Math.round(13*scale));ctx.fill();ctx.stroke();
-              ctx.fillStyle='#07527a';ctx.font=`bold ${Math.round(20*scale)}px Arial`;
-              ctx.fillText('Komende 5 dagen in één oogopslag',pad+Math.round(15*scale),stripTop+Math.round(29*scale));
-              const days=Array.isArray(fiveDays)?fiveDays:[];
-              if(days.length!==5)throw new Error('Vijfdaagse strook mist gevalideerde dagwaarden');
-              const gap=Math.round(7*scale), inset=Math.round(13*scale);
-              const cardWidth=(inner-2*inset-4*gap)/5;
-              const cardTop=stripTop+Math.round(40*scale),cardHeight=Math.round(113*scale);
-              const centre=(i)=>pad+inset+i*(cardWidth+gap)+cardWidth/2;
-              for(let i=0;i<5;i++){
-                const d=days[i],x=pad+inset+i*(cardWidth+gap),cx=centre(i);
-                if(!Number.isFinite(d.max)||!Number.isFinite(d.min))throw new Error('Ongeldige temperatuur in overzichtsstrook');
-                ctx.fillStyle='#ffffff';ctx.strokeStyle='#d4e6f1';
-                ctx.beginPath();ctx.roundRect(x,cardTop,cardWidth,cardHeight,Math.round(9*scale));ctx.fill();ctx.stroke();
-                ctx.textAlign='center';ctx.fillStyle='#527188';ctx.font=`bold ${Math.round(16*scale)}px Arial`;
-                ctx.fillText(String(d.day),cx,cardTop+Math.round(19*scale));
-                ctx.font=`${Math.round(27*scale)}px Arial`;ctx.fillText(String(d.symbol||'☁️'),cx,cardTop+Math.round(51*scale));
-                ctx.font=`bold ${Math.round(30*scale)}px Arial`;ctx.fillStyle='#c33c36';
-                ctx.fillText(`${Math.round(d.max)}°`,cx,cardTop+Math.round(86*scale));
-                ctx.font=`bold ${Math.round(19*scale)}px Arial`;ctx.fillStyle='#1977b7';
-                ctx.fillText(`${Math.round(d.min)}°`,cx,cardTop+Math.round(105*scale));
-              }
-              ctx.textAlign='left';ctx.fillStyle='#59768a';ctx.font=`${Math.round(13*scale)}px Arial`;
-              ctx.fillText('Maxima rood · minima blauw · details per dag hieronder',pad+inset,stripTop+stripHeight-Math.round(17*scale));
-              ctx.fillStyle='#17445f';ctx.font=`${Math.round(23*scale)}px Arial`;
-              let y=pad+headingHeight+stripHeight;
-              for(const group of lines){
-                for(const line of group){ctx.fillText(line,pad,y);y+=lineHeight;}
-                y+=Math.round(19*scale);
-              }
-              if(plume)ctx.drawImage(plume,pad,pad+headingHeight+stripHeight+textHeight,inner,chartHeight);
-              ctx.drawImage(image,0,topHeight);
-              return canvas.toDataURL('image/png');
-            }""", {'imageUrl':big['dataUrl'],'text':narrative['text'],'plumeImageUrl':plume_image_url,'fiveDays':strip_info['days']})
-            if not combined_url.startswith('data:image/png;base64,'):
-                raise RuntimeError('Volledige Randstad-PNG met weerbericht is ongeldig.')
-            big_bytes = base64.b64decode(combined_url.split(',',1)[1], validate=True)
-            if len(big_bytes) < 50000:
-                raise RuntimeError('De volledige Randstad-PNG lijkt leeg.')
-            (OUT/'randstad-10dagen.png').write_bytes(big_bytes)
-            print(f'Randstad 10-daagse uit dezelfde scan: {len(big_bytes)} bytes, scan {regional["scanAt"]}',flush=True)
-            # Landelijke vijfdaagse als compacte introductie BOVEN de bestaande
-            # Randstad-10-daagse. Geen nieuwe API-calls: exact dezelfde, reeds
+            # De gecontroleerde app-tekening blijft een synchronisatiecheck,
+            # maar de uiteindelijke WordPress-PNG gebruikt de rijkere DOM-layout:
+            # zeven dagen, vijfdaagse strook, later landelijke kaart en pluimen.
+            # Nationale driedaagse NA de Randstad-dagregels en VOOR de pluimen. Geen nieuwe API-calls: exact dezelfde, reeds
             # gevalideerde landelijke dagscan uit lokale opslag wordt gebruikt.
             # Nationaal zijn dit *ruimtelijke* verschillen tussen scanpunten;
             # niet te verwarren met ensemble- of modelonzekerheid.
@@ -1545,7 +1322,7 @@ async def make_images() -> None:
                   try { pack=JSON.parse(localStorage.getItem(cacheKey)||'null') } catch(e){return null}
                   if(!pack||!Array.isArray(pack.days))return null;
                   const start=new Date(firstDate+'T12:00:00Z');
-                  const dates=Array.from({length:5},(_,i)=>new Date(start.getTime()+i*86400000).toISOString().slice(0,10));
+                  const dates=Array.from({length:3},(_,i)=>new Date(start.getTime()+i*86400000).toISOString().slice(0,10));
                   const validDay=dates.map(date=>pack.days.find(d=>d.date===date));
                   const finite=v=>typeof v==='number'&&Number.isFinite(v);
                   if(validDay.some(d=>!d||!Array.isArray(d.pts)||d.pts.filter(p=>finite(p.tx)&&finite(p.tn)).length<12))return null;
@@ -1767,11 +1544,11 @@ async def make_images() -> None:
                     if(w==='Geheel bewolkt')return '☁️';
                     return '🌤️';
                   };
-                  const width=1000,height=1470;
+                  const width=1000,height=949;
                   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
                   const c=canvas.getContext('2d');
                   c.fillStyle='#edf7fd';c.fillRect(0,0,width,height);
-                  c.fillStyle='#084b74';c.font='bold 40px Arial';c.fillText('🇳🇱 Nederland · komende 5 dagen',28,51);
+                  c.fillStyle='#084b74';c.font='bold 40px Arial';c.fillText('🇳🇱 Nederland · komende 3 dagen',28,51);
                   c.fillStyle='#526e84';c.font='21px Arial';c.fillText('Landelijke modelmix · verschillen tussen 5 landsdelen',28,86);
                   const roundRect=(x,y,w,h,r,fill,stroke)=>{
                     c.beginPath();c.roundRect(x,y,w,h,r);
@@ -1781,7 +1558,7 @@ async def make_images() -> None:
                   // Bovenaan de nationale hoofdverwachting; onder elke dag de
                   // regionale maxima/minima naast elkaar, zodat het overzicht
                   // niet een verkorte kopie van de Randstadverwachting is.
-                  for(let i=0;i<5;i++){
+                  for(let i=0;i<3;i++){
                     const d=data[i],y=112+i*260;
                     roundRect(13,y,974,250,17,i%2?'#ffffff':'#f7fcff','#c9dfed');
                     c.strokeStyle='#d4e4ed';c.lineWidth=2;
@@ -1844,47 +1621,54 @@ async def make_images() -> None:
                     }
                   }
                   c.fillStyle='#526e84';c.font='17px Arial';
-                  c.fillText('Rood: dagmaximum · blauw: nachtminimum · elke regio telt even zwaar mee.',27,1445);
+                  c.fillText('Rood: dagmaximum · blauw: nachtminimum · elke regio telt even zwaar mee.',27,926);
                   return canvas.toDataURL('image/png');
                 }""", {'cacheKey':SCAN_KEY,'firstDate':compact[0]['date']})
                 if national_url and national_url.startswith('data:image/png;base64,'):
                     (OUT/'nederland-5dagen.png').write_bytes(base64.b64decode(national_url.split(',',1)[1],validate=True))
-                    # Voeg de nieuwe kop toe aan BEIDE reeds bestaande WordPress-
-                    # afbeeldingsadressen. Geen aanpassing aan de widget of WP nodig.
-                    async def prepend_national(image_bytes: bytes) -> bytes:
-                        result=await widget_page.evaluate(r"""async ({topUrl,bottomUrl})=>{
-                          const images=await Promise.all([topUrl,bottomUrl].map(async src=>{
-                            const img=new Image();img.src=src;await img.decode();return img;
-                          }));
-                          const [top,bottom]=images;
-                          const canvas=document.createElement('canvas');
-                          canvas.width=bottom.naturalWidth;
-                          const h=Math.round(top.naturalHeight*canvas.width/top.naturalWidth);
-                          canvas.height=h+bottom.naturalHeight;
-                          const ctx=canvas.getContext('2d');
-                          ctx.drawImage(top,0,0,canvas.width,h);
-                          ctx.drawImage(bottom,0,h);
-                          return canvas.toDataURL('image/png');
-                        }""",{'topUrl':national_url,'bottomUrl':'data:image/png;base64,'+base64.b64encode(image_bytes).decode('ascii')})
-                        if not result.startswith('data:image/png;base64,'):
-                            raise RuntimeError('Landelijk voorblad kon niet worden samengesteld.')
-                        return base64.b64decode(result.split(',',1)[1],validate=True)
-                    # Eerst in het geheugen opbouwen; pas daarna alle drie de
-                    # PNG's overschrijven zodat er geen gedeeltelijke update is.
-                    compact_with_national=await prepend_national(compact_file.read_bytes())
-                    full_with_national=await prepend_national(big_bytes)
-                    if min(len(compact_with_national),len(full_with_national))<50000:
-                        raise RuntimeError('Landelijke vijfdaagse PNG lijkt onvolledig.')
-                    compact_file.write_bytes(compact_with_national)
-                    (OUT/'randstad-10dagen-compact.png').write_bytes(compact_with_national)
-                    (OUT/'randstad-10dagen.png').write_bytes(full_with_national)
-                    print('Landelijke 5-daagse: gewogen dagmodellen en 5 regio-medianen, zonder extra API-verzoeken.',flush=True)
+                    # Eerst zeven Randstaddagen, dan de nationale driedaagse;
+                    # pluimen (10 dagen) en EC46 volgen pas daarna.
+                    section=await forecast.evaluate(r"""async ({url})=>{
+                      const root=document.getElementById('ricoWidgetFacts');
+                      const old=root.querySelectorAll('.rico5DayRow');
+                      if(old.length!==10)throw Error('Verwacht tien bron-dagregels vóór verkorting');
+                      [...old].slice(7).forEach(node=>node.remove());
+                      const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
+                      if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 7 dagen');
+                      const national=document.createElement('section');national.id='ricoExportNationalThree';
+                      national.style.cssText='box-sizing:border-box;margin:12px 8px;background:#edf7fd;border:1px solid #c6ddec;border-radius:13px;overflow:hidden';
+                      const img=document.createElement('img');img.src=url;
+                      await img.decode();img.style.cssText='display:block;width:100%;height:auto';
+                      national.appendChild(img);
+                      root.appendChild(national);
+                      const plume=root.querySelector('#ricoExportRandstadPlumes');
+                      const ec46=root.querySelector('#ricoExportEC46');
+                      if(plume)root.appendChild(plume);
+                      if(ec46)root.appendChild(ec46);
+                      const labels={days:[...root.querySelectorAll('.rico5DayRow')].map(x=>x.dataset.date),national:national.previousElementSibling?.id||null,plume:!!plume,ec46:!!ec46};
+                      if(labels.days.length!==7)throw Error('Randstad toont niet precies zeven dagen');
+                      if(plume&&root.lastElementChild!==plume&&!ec46)throw Error('Pluimvolgorde onjuist');
+                      return labels;
+                    }""",{'url':national_url})
+                    print('Nieuwe indeling Randstad zeven dagen + Nederland drie dagen + pluimen + EC46:',section,flush=True)
                 else:
-                    print('Landelijke vijfdaagse niet volledig beschikbaar; bestaande Randstadverwachting ongewijzigd.',flush=True)
+                    print('Landelijke driedaagse niet volledig beschikbaar; Randstad-presentatie blijft publiceerbaar.',flush=True)
             except Exception as exc:
                 # Een alleen visuele toevoeging mag geen succesvolle actuele
                 # Randstad-publicatie alsnog blokkeren.
                 print('Landelijke vijfdaagse overgeslagen; oorspronkelijke Randstad-PNG behouden:',str(exc)[:250],flush=True)
+            # Bewaar dezelfde gecontroleerde indeling op de bestaande drie URL's.
+            # Bij uitval van nationale data blijft de Randstad publiceerbaar.
+            if await forecast.locator('.rico5DayRow').count()==10:
+                await forecast.evaluate("""root=>{[...root.querySelectorAll('.rico5DayRow')].slice(7).forEach(n=>n.remove());const plume=root.querySelector('#ricoExportRandstadPlumes');const ec46=root.querySelector('#ricoExportEC46');if(plume)root.appendChild(plume);if(ec46)root.appendChild(ec46)}""")
+            if await forecast.locator('.rico5DayRow').count()!=7:
+                raise RuntimeError('Randstad-opmaak bevat niet zeven dagregels')
+            compact_file=OUT/'randstad-5dagen.png'
+            await forecast.screenshot(path=str(compact_file),type='png',animations='disabled',timeout=50000)
+            if compact_file.stat().st_size<12000:raise RuntimeError('Randstad-PNG leeg na nieuwe indeling')
+            (OUT/'randstad-10dagen-compact.png').write_bytes(compact_file.read_bytes())
+            (OUT/'randstad-10dagen.png').write_bytes(compact_file.read_bytes())
+            print('WordPress-PNG gecontroleerd: zeven Randstaddagen, landelijke driedaagse, tien dagen pluimen en EC46',flush=True)
             # Een simpele startpagina is vereist voor GitHub Pages. Deze bevat
             # uitsluitend de twee publiek getoonde afbeeldingen, geen link
             # naar de Ricoweer-app, broncode, caches of model-API's.
@@ -1897,7 +1681,7 @@ async def make_images() -> None:
 <p>De kaarten worden meerdere keren per dag gecontroleerd. Bij ontbrekende actuele gegevens blijft de vorige publicatie behouden.</p>
 <img src="morgen.png" alt="Landelijke weersverwachting voor morgen">
 <img src="overmorgen.png" alt="Landelijke weersverwachting voor overmorgen">
-<h2>Nederland 5 dagen en Randstad 10 dagen (dezelfde scan)</h2><img src="randstad-10dagen.png" alt="Tien dagen Randstad"><h2>Randstad · tien dagen (compact)</h2><img src="randstad-10dagen-compact.png" alt="Tiendaagse weersverwachting voor de Randstad"><h2>Morgenkaart met tiendaagse</h2><img src="widget.png" alt="Morgenkaart met Randstadverwachting">
+<h2>Randstad 7 dagen, Nederland 3 dagen, ensemblepluimen en EC46</h2><img src="randstad-10dagen.png" alt="Zeven dagen Randstad, Nederland drie dagen en tien dagen pluimen"><h2>Randstad · zeven dagen (compact)</h2><img src="randstad-10dagen-compact.png" alt="Zevendaagse verwachting voor de Randstad"><h2>Morgenkaart met tiendaagse</h2><img src="widget.png" alt="Morgenkaart met Randstadverwachting">
 </body></html>"""
             (OUT / 'index.html').write_text(landing, encoding='utf-8')
             print("Succes: morgen.png, overmorgen.png, widget.png, randstad-5dagen.png (10 dagen, bestaande URL), randstad-10dagen-compact.png en randstad-10dagen.png zijn gecontroleerd en gereed voor publicatie.", flush=True)
@@ -1954,7 +1738,7 @@ def restore_previous_publication() -> bool:
 <p>De nieuwste brongegevens waren tijdelijk niet beschikbaar. De bestaande kaarten zijn ongewijzigd behouden; de oorspronkelijke updatevermelding in de PNG's blijft leidend.</p>
 <h2>Morgen</h2><img src="morgen.png" alt="Laatst beschikbare morgenkaart">
 <h2>Overmorgen</h2><img src="overmorgen.png" alt="Laatst beschikbare overmorgenkaart">
-<h2>Randstad - 10 dagen</h2><img src="randstad-10dagen.png" alt="Laatst beschikbare Randstadverwachting">
+<h2>Randstad - 7 dagen</h2><img src="randstad-10dagen.png" alt="Laatst beschikbare Randstadverwachting">
 <h2>Randstad compact</h2><img src="randstad-10dagen-compact.png" alt="Laatst beschikbare compacte Randstadverwachting">
 <h2>Widget</h2><img src="widget.png" alt="Laatst beschikbare widget">
 </body></html>"""
