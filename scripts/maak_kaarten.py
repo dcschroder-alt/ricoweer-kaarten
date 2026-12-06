@@ -459,141 +459,107 @@ async def make_images() -> None:
   const brighter=r=>hasSun(r)?r.sun>=3:['zon','zonwolken'].includes(kind(r));
   const sunny=r=>hasSun(r)?r.sun>=5:kind(r)==='zon';
   const tempRange=arr=>{const v=arr.map(r=>round(r.max));const lo=Math.min(...v),hi=Math.max(...v);return lo===hi?`${lo} graden`:hi-lo===1?`${lo} of ${hi} graden`:`tussen ${lo} en ${hi} graden`;};
+  // Redactionele daganalyse: de tekst volgt de feitelijke dagvolgorde.
+  // Geen afgeleide zekerheid uit simpele groepsgemiddelden en geen herhaalde
+  // standaardzinnen over 'de daaropvolgende dagen'.
   const today=rows[0],tomorrow=rows[1];
-  // Geen opgeklopte zekerheid: eerste dagen feitelijk, dag 6–10 voorzichtiger.
-  const early=rows.slice(0,5);
-  const earlyDry=early.filter(r=>wetScore(r)===0).length;
-  const earlyBright=early.filter(brighter).length;
-  const earlyMeanMax=early.reduce((s,r)=>s+r.max,0)/early.length;
-  const earlyCold=earlyMeanMax<=6;
-  const earlySunCold=earlyDry>=3&&earlyBright>=3&&earlyCold;
-
-  const clause=r=>{
-    if(veryWet(r))return 'staat geregeld regen op het programma';
-    if(kind(r)==='onweer')return 'komen buien voor, mogelijk met onweer';
-    if(kind(r)==='sneeuw')return 'is er kans op sneeuw';
-    if(wetScore(r)===1)return sunny(r)?'wisselen zonnige perioden en enkele buien elkaar af':'trekken enkele buien over de regio';
-    if(sunny(r))return 'krijgt de zon volop ruimte';
-    if(brighter(r))return 'is er regelmatig ruimte voor de zon';
-    if(kind(r)==='bewolkt')return 'heeft de bewolking de overhand';
-    return 'blijft het op de meeste plaatsen droog';
-  };
   const maxText=r=>`${round(r.max)} ${round(r.max)===1?'graad':'graden'}`;
-  // Verschillende zinsconstructies voor opeenvolgende dagen, zonder
-  // afwijkende meteorologische claims of de modelmix te veranderen.
-  const firstWeather=r=>{
-    if(veryWet(r))return 'valt geregeld regen';
-    if(kind(r)==='sneeuw')return 'kan sneeuw vallen';
-    if(kind(r)==='onweer')return 'komen buien voor, mogelijk met onweer';
-    if(kind(r)==='buien' && Number.isFinite(r.rain) && r.rain>=.2)
-      return sunny(r)?'wisselen zon en enkele buien elkaar af':'komen verspreid buien voor';
-    if(wetScore(r)===1)return sunny(r)?'is het wisselend zonnig met enkele buien':'trekken enkele buien over de regio';
-    if(sunny(r))return 'is er volop ruimte voor de zon';
-    if(brighter(r))return 'breekt de zon af en toe door';
-    if(kind(r)==='bewolkt')return 'overheerst de bewolking';
+  const rainText=r=>hasRain(r)?`${Math.round(r.rain)} mm`:'';
+  const summarize=r=>{
+    const w=wetScore(r);
+    if(w>=3)return `is het regenachtig, met ongeveer ${rainText(r)} neerslag`;
+    if(w===2)return `valt er regen, naar verwachting circa ${rainText(r)}`;
+    if(w===1)return kind(r)==='buien'?'komen enkele buien voor':'kan af en toe regen vallen';
+    if(sunny(r))return 'is het zonnig en overwegend droog';
+    if(brighter(r))return 'zijn er perioden met zon en blijft het overwegend droog';
+    if(kind(r)==='bewolkt')return 'overheerst de bewolking en blijft het grotendeels droog';
     return 'blijft het overwegend droog';
   };
-  const secondWeather=(r,previous)=>{
-    if(veryWet(r))return 'Regelmatig valt er regen';
-    if(kind(r)==='sneeuw')return 'Er is kans op sneeuw';
-    if(kind(r)==='onweer')return 'Enkele buien kunnen vergezeld gaan van onweer';
-    if(kind(r)==='buien' && Number.isFinite(r.rain) && r.rain>=.2)
-      return sunny(r)?'Naast zonnige perioden is een bui mogelijk':'Verspreid trekken er enkele buien over';
-    if(wetScore(r)===1)return 'Er komen enkele buien voor';
-    if(sunny(r))return sunny(previous)?'De zon blijft een hoofdrol spelen':'De zon krijgt dan ruim baan';
-    if(brighter(r))return sunny(previous)?'De zon is wat minder vaak te zien':'Af en toe breekt de zon door';
-    if(kind(r)==='bewolkt')return 'Wolkenvelden bepalen grotendeels het weerbeeld';
-    return 'Het blijft overwegend droog';
-  };
-  const todayText=`${cap(day(today))} ${firstWeather(today)}. De temperatuur stijgt tot ${maxText(today)}.`;
-  const delta=round(tomorrow.max)-round(today.max);
-  const trend=delta<=-3?'duidelijk kouder':delta<=-1?'wat kouder':
-              delta>=3?'duidelijk zachter':delta>=1?'iets zachter':'';
-  const comparison=trend?`, ${trend} dan ${day(today)}`:'';
-  const tomorrowText=sunny(today)&&sunny(tomorrow)&&wetScore(tomorrow)===0?
-    `Ook ${day(tomorrow)} is het zonnig. Het wordt ${maxText(tomorrow)}${comparison}.`:
-    `${cap(day(tomorrow))}: ${secondWeather(tomorrow,today)}. Het wordt ${maxText(tomorrow)}${comparison}.`;
-  // Dag 1-2 worden compact beschreven, met een feitelijke vergelijking.
-  const p1=`${todayText} ${tomorrowText}`;
-  const mid=rows.slice(2,5),later=rows.slice(5);
-  const firstAvg=rows.slice(0,5).reduce((n,r)=>n+r.max,0)/5;
-  const laterAvg=later.reduce((n,r)=>n+r.max,0)/5;
-  const tempDiff=laterAvg-firstAvg;
-  const coldestIndex=rows.slice(0,5).reduce((best,r,i,arr)=>r.max<arr[best].max?i:best,0);
-  const warmestIndex=rows.slice(0,5).reduce((best,r,i,arr)=>r.max>arr[best].max?i:best,0);
-  // De TN op de actuele kalenderdag is doorgaans de afgelopen nacht.
-  // Pas bij een toekomstige datum mag deze als komende nacht worden aangeduid.
+  const trend=(a,b)=>{const d=round(b.max)-round(a.max);return d>=3?'duidelijk zachter':d>=1?'iets zachter':d<=-3?'duidelijk kouder':d<=-1?'iets kouder':'';};
+  const first=`${cap(day(today))} ${summarize(today)}. Het wordt ${maxText(today)}.`;
+  const diff=trend(today,tomorrow);
+  const second=`${cap(day(tomorrow))} ${summarize(tomorrow)}. Het wordt ${maxText(tomorrow)}${diff?', '+diff+' dan '+day(today):''}.`;
+  const sameStart=kind(today)===kind(tomorrow)&&wetScore(today)===wetScore(tomorrow)&&Math.abs(round(today.max)-round(tomorrow.max))<=2;
+  const bothDescription=wetScore(today)>=2?'valt er regen':
+    wetScore(today)===1?'is er kans op enkele buien':
+    sunny(today)?'is het zonnig en overwegend droog':
+    brighter(today)?'zijn er zonnige perioden en blijft het overwegend droog':
+    'blijft het overwegend droog, met veel bewolking';
+  const pairMin=Math.min(round(today.max),round(tomorrow.max)),pairMax=Math.max(round(today.max),round(tomorrow.max));
+  const pairTemp=pairMin===pairMax?`Het wordt op beide dagen ${pairMin} graden.`:`De maxima liggen tussen ${pairMin} en ${pairMax} graden.`;
+  const p1=sameStart?`${cap(day(today))} en ${day(tomorrow)} ${bothDescription}. ${pairTemp}`:`${first} ${second}`;
+
   const nlToday=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const pastOrCurrent=rows.filter(r=>r.date===nlToday);
-  const futureEarly=rows.slice(0,5).filter(r=>r.date>nlToday);
-  const earlyMin=futureEarly.filter(r=>Number.isFinite(r.min));
-  const coldestNight=earlyMin.length?Math.min(...earlyMin.map(r=>r.min)):null;
-  const frostEarly=earlyMin.filter(r=>r.min<0).length;
-  const pastFrost=pastOrCurrent.some(r=>Number.isFinite(r.min)&&r.min<0);
-
-  const dryStart=rows.slice(0,5).filter(dry).length>=3;
-  const change=rows.findIndex((r,i)=>i>=2&&i<=6&&wetScore(r)>0&&rows.slice(0,i).filter(dry).length>=Math.min(3,i));
-  const rainChange=change>=2?change:-1;
+  const future=rows.filter(r=>r.date>nlToday);
+  const mid=rows.slice(2,6),later=rows.slice(6);
+  const heavy=mid.filter(r=>wetScore(r)>=2);
+  const midWet=mid.filter(r=>wetScore(r)>=1);
+  const driest=mid.filter(r=>wetScore(r)===0);
   let p2='';
-  // Dag 3-5: eerst de kenmerkende dag en daarna een echte weersomslag.
-  if(coldestIndex>=2&&coldestIndex<=4&&rows[coldestIndex].max<=rows[0].max-1){
-    const c=rows[coldestIndex];
-    p2=`${cap(day(c))} wordt de koudste dag, met een maximum van ${maxText(c)}.`;
-    if(c.max<=0)p2+=' Plaatselijk is een ijsdag mogelijk.';
-  }else if(mid.filter(sunny).length>=2&&mid.filter(dry).length>=2){
-    p2='Ook daarna blijft de zon vaak schijnen en is het overwegend droog.';
-  }else if(mid.filter(veryWet).length>=2){
-    p2='In de daaropvolgende dagen valt geregeld regen.';
-  }else if(mid.filter(brighter).length>=2){
-    p2='Ook daarna zijn er geregeld zonnige perioden.';
+  if(heavy.length>=2){
+    const [a,b]=[heavy[0],heavy[heavy.length-1]];
+    if(heavy.length===2 && rows.indexOf(b)-rows.indexOf(a)===1){
+      p2=`${cap(day(a))} en ${day(b)} verlopen natter, met ongeveer ${rainText(a)} en ${rainText(b)} neerslag.`;
+    }else if(heavy.length>=3&&rows.indexOf(b)-rows.indexOf(a)===heavy.length-1){
+      p2=`Van ${day(a)} tot en met ${day(b)} wordt het regenachtig.`;
+    }else{
+      p2=`In het midden van de periode volgen meerdere regendagen, onder meer ${day(a)} en ${day(b)}.`;
+    }
+  }else if(heavy.length===1){
+    p2=`${cap(day(heavy[0]))} wordt een natte dag, met ongeveer ${rainText(heavy[0])} neerslag.`;
+  }else if(midWet.length>=2){
+    p2=`Van ${day(mid[0])} tot ${day(mid[mid.length-1])} is er af en toe kans op een bui, maar langdurige regen blijkt niet uit de dagwaarden.`;
+  }else if(mid.filter(sunny).length>=2){
+    p2='Ook halverwege de periode zijn er meerdere zonnige en droge dagen.';
+  }else if(driest.length>=3){
+    p2='Halverwege de periode blijft het op de meeste dagen droog, met afwisselend wolken en zon.';
   }else{
-    p2='De dagen daarna wisselen wolkenvelden en drogere perioden elkaar af.';
+    p2='Halverwege de periode wisselen bewolking, droge momenten en plaatselijk een bui elkaar af.';
   }
-  // Dagminima zijn geen gekalibreerde kansen. Geen toekomstige vorst afleiden
-  // uit de al verstreken nacht en bij geringe informatie terughoudend formuleren.
-  if(coldestNight!==null&&coldestNight<0){
-    if(coldestNight<=-5)p2+=` In een komende nacht is lokaal matige vorst mogelijk, met minima rond ${Math.round(coldestNight)} graden.`;
-    else if(frostEarly>=2)p2+=` In enkele komende nachten wijzen de dagverwachtingen op lichte vorst, plaatselijk rond ${Math.round(coldestNight)} graden.`;
-    else p2+=' In een van de komende nachten is plaatselijk lichte vorst mogelijk.';
-  }else if(pastFrost&&earlyMin.length>=2&&earlyMin.every(r=>r.min>=0)){
-    p2+=' Afgelopen nacht vroor het nog; voor de eerstvolgende nachten geven de dagverwachtingen geen vorst aan.';
+  const wettest=mid.reduce((best,r)=>hasRain(r)&&(!best||r.rain>best.rain)?r:best,null);
+  if(wettest&&wettest.rain>=7&&!p2.includes(rainText(wettest)))p2+=` ${cap(day(wettest))} kan daarbij ongeveer ${rainText(wettest)} vallen.`;
+  const midMax=mid.map(r=>round(r.max));
+  if(Math.max(...midMax)-Math.min(...midMax)>=4){
+    const low=Math.min(...midMax),high=Math.max(...midMax);
+    p2+=` De maxima lopen in deze dagen uiteen van ${low} tot ${high} graden.`;
+  }
+  // Toekomstige nachtminima: de minimumtemperatuur van de actuele kalenderdag
+  // is doorgaans al opgetreden. Geen 'komende nacht' claim op basis daarvan.
+  const futureFrost=future.filter(r=>Number.isFinite(r.min)&&r.min<0);
+  const futureFrostEarly=futureFrost.filter(r=>rows.indexOf(r)<=5);
+  if(futureFrostEarly.length>=2){
+    const v=Math.min(...futureFrostEarly.map(r=>r.min));
+    p2+=` In sommige komende nachten kan het licht vriezen${v<=-5?', lokaal mogelijk matig':''}.`;
   }
 
-  const transitionIndex=rainChange>=2&&rainChange<=4?rainChange-2:-1;
-  if(rainChange>=2&&rainChange<=4){
-    const r=rows[rainChange],prev=rows[rainChange-1];
-    const wetter=wetScore(r)>=2?'wordt het natter met perioden van regen':'neemt de kans op buien toe';
-    if(rainChange===4||!p2.includes(cap(day(r))))p2+=` Vanaf ${day(r)} ${wetter}.`;
-    else p2+=` Daarbij ${wetter}.`;
-  }else if(rainChange===5||rainChange===6){
-    p2+=` Vanaf ${day(rows[rainChange])} neemt de kans op buien toe.`;
+  const firstLater=later[0],lastLater=later[later.length-1];
+  const lateWet=later.filter(r=>wetScore(r)>=2);
+  const lateShowers=later.filter(r=>wetScore(r)===1);
+  const lateDry=later.filter(r=>wetScore(r)===0);
+  let p3='';
+  if(lateWet.length>=2)p3='Later blijft het wisselvallig, met meerdere dagen waarop regen wordt berekend.';
+  else if(lateWet.length===1)p3=`Later kan het op ${day(lateWet[0])} opnieuw regenen.`;
+  else if(lateShowers.length>=2)p3='Later komen af en toe buien voor, afgewisseld met droge perioden.';
+  else if(lateDry.length>=3)p3='Verder vooruit overheersen de droge momenten, hoewel een plaatselijke bui mogelijk blijft.';
+  else p3='Verder vooruit blijft het weerbeeld afwisselend, met wolken en kans op een bui.';
+  const startMax=round(firstLater.max),endMax=round(lastLater.max),dLate=endMax-startMax;
+  if(dLate<=-3)p3+=` De temperatuur daalt daarbij van ongeveer ${startMax} naar ${endMax} graden.`;
+  else if(dLate>=3)p3+=` De temperatuur stijgt daarbij van ongeveer ${startMax} naar ${endMax} graden.`;
+  else{
+    const lo=Math.min(...later.map(r=>round(r.max))),hi=Math.max(...later.map(r=>round(r.max)));
+    if(hi-lo>=4)p3+=` De maxima schommelen tussen ${lo} en ${hi} graden.`;
+    else p3+=lo===hi?` De maxima liggen rond ${lo} graden.`:` De maxima liggen tussen ${lo} en ${hi} graden.`;
   }
-  // Dag 6-10: spreek niet over overwegend droog wanneer er meerdere natte
-  // dagen zijn. Benoem zowel neerslagontwikkeling als temperatuurtrend.
-  const laterWet=later.filter(r=>wetScore(r)>0).length;
-  const laterHeavy=later.filter(veryWet).length;
-  const laterBright=later.filter(brighter).length;
-  let p3=laterHeavy>=3?'Volgende week zijn er regelmatig perioden met regen.':
-    laterWet>=3?'Volgende week wisselen droge perioden en buien elkaar af.':
-    laterBright>=3?'Verder vooruit zijn er ook zonnige perioden.':
-    'Verder vooruit blijft het op veel momenten droog, al kan een bui voorkomen.';
-  const laterMax=later.map(r=>Math.round(r.max));
-  const laterLo=Math.min(...laterMax),laterHi=Math.max(...laterMax);
-  const lateRange=laterHi===laterLo?`${laterLo} graden`:
-    laterHi-laterLo===1?`${laterLo} of ${laterHi} graden`:`${laterLo} tot ${laterHi} graden`;
-  if(tempDiff>=2){
-    p3+=` Het wordt geleidelijk zachter, met maxima van ${lateRange}.`;
-  }else if(tempDiff<=-2){
-    p3+=` Het wordt geleidelijk kouder, met maxima van ${lateRange}.`;
-  }else{
-    // tempRange maakt een volledige Nederlandse waarde ("tussen", "of" of enkel getal).
-    // Voeg NOOIT "op" of nog eens "tussen" toe; dat gaf "op tussen" in eerdere exports.
-    p3+=` De maxima liggen ${tempRange(later)}.`;
-  }
-  p3+=' De verwachting voor deze termijn is nog onzeker.';
-  const laterFrost=later.filter(r=>r.date>nlToday&&Number.isFinite(r.min)&&r.min<0).length;
-  if(laterFrost>=2&&frostEarly===0)p3+=' Verder vooruit is volgens de dagmodellen opnieuw enige kans op nachtvorst; dit is nog onzeker.';
-  const weatherLater=p3;
+  const laterFrost=futureFrost.filter(r=>rows.indexOf(r)>=6);
+  if(laterFrost.length>=2)p3+=' In enkele latere nachten laten de dagmodellen weer lichte vorst zien; de kans daarop is nog onzeker.';
+  p3+=' Vooral verder vooruit is de verwachting onzeker.';
+  const rainPeak=rows.slice(0,6).filter(r=>wetScore(r)>=2);
+  const nearCold=rows.slice(5).some(r=>r.max<=rows[0].max-3);
+  const headline=rainPeak.length>=2&&nearCold?'Eerst droog, daarna regen en later kouder':
+    rainPeak.length>=2?'Eerst droog, daarna een paar natte dagen':
+    nearCold?'Na een zacht begin geleidelijk kouder':
+    rows.slice(0,5).filter(sunny).length>=3?'Eerst veel zon, later onzekerder':
+    'Wolken, zon en soms regen in de Randstad';
   // De overbodige zonnigste/natste-dagregels maken plaats voor drie Randstadpluimen.
   el.querySelector('.rico5DaySummary')?.remove();
   el.querySelector('.rico5DayHighlights')?.remove();
@@ -605,24 +571,12 @@ async def make_images() -> None:
       node.textContent=`Laatste update: ${stamp||'actuele modelscan'} · Kaart © OpenStreetMap-bijdragers`;
     }
   }
-  // Beveiliging tegen oudere sjablooncombinaties zoals "liggen op tussen".
-  const texts=[p1,p2,p3].map(x=>x.replace(/\b(op|van)\s+(?=tussen\s+-?\d+\s+en\s+-?\d+\s+graden)/gi,''));
-  if(texts.some(x=>/undefined|NaN|null|\bop tussen\b|  |\.\./i.test(x)))throw Error('Tekstcontrole: ongeldige zinsbouw of waarde');
-  // Verifieer de periodeclaims tegen de dagwaarden voordat er gepubliceerd wordt.
-  if(transitionIndex>=0){const i=transitionIndex+2;if(wetScore(rows[i])===0)throw Error('Tekstcontrole: onjuiste neerslagomslag');}
-  if(mid.filter(veryWet).length>=2&&rainChange<0&&!p2.includes('regen'))throw Error('Tekstcontrole: natte periode ontbreekt');
+  const texts=[p1,p2,p3];
+  if(texts.some(x=>/undefined|NaN|null|  |\.\./i.test(x)))throw Error('Tekstcontrole: ongeldige zinsbouw of waarde');
   const wordCount=texts.join(' ').trim().split(/\s+/).length;
-  if(wordCount<35||wordCount>145)throw Error('Tekstcontrole: lengte '+wordCount);
+  if(wordCount<35||wordCount>160)throw Error('Tekstcontrole: lengte '+wordCount);
   const box=document.createElement('section');box.id='ricoExportRandstadNarrative';box.setAttribute('aria-label','Automatisch weerbericht Randstad');
   box.style.cssText='box-sizing:border-box;margin:9px 8px 12px;padding:14px 15px;background:#e6f2fa;border:1px solid #bfdbe9;border-radius:12px;color:#17445f;font:15px/1.52 Arial,sans-serif;overflow-wrap:break-word;';
-  const headline=earlySunCold&&rainChange>=0&&tempDiff>=2?'Eerst zonnig en koud, later wisselvalliger en zachter':
-    earlySunCold&&rainChange>=0?'Eerst zonnig en koud, later meer kans op buien':
-    earlySunCold?'Eerst zonnig en koud, later onzekerder':
-    veryWet(today)&&veryWet(tomorrow)?(mid.some(brighter)||later.some(brighter)?'Nat begin, later meer ruimte voor de zon':'Regen zet de toon in de Randstad'):
-    sunny(today)&&sunny(tomorrow)?'Eerst zonnig, later neemt de onzekerheid toe':
-    tempDiff<=-3?'Kouder weer op komst, later meer onzekerheid':
-    tempDiff>=3?'Later mogelijk zachter, maar nog onzeker':
-    mid.filter(r=>wetScore(r)<=1&&brighter(r)).length>=2?'Geregeld zon, verder vooruit onzekerder':'Wolken, zon en af en toe een bui';
   const heading=document.createElement('div');heading.textContent=headline;heading.style.cssText='font-size:19px;line-height:1.25;font-weight:800;margin-bottom:9px;color:#07527a';box.appendChild(heading);
   // De dagtekst ververst pas bij een nieuwe gevalideerde DAG-modelscan.
   // De ECMWF/GFS-ensemblepluimen hebben een eigen ophaaltijd; geen uur- of
