@@ -160,6 +160,182 @@ def prior_ec46_snapshot() -> dict | None:
         return None
 
 
+FORECAST_SNAPSHOT_METHOD = 'randstad-daylight-v1'
+FORECAST_SNAPSHOT_LIMIT = 1024 * 1024
+FORECAST_METRICS = {'tx': 1.0, 'rain': 2.0, 'sun80': 15.0,
+                    'drySunny': 15.0, 'gust75': 15.0}
+
+
+def validate_forecast_snapshot(pack: object, now_ms: float | None = None) -> dict | None:
+    """Accept only bounded, recent publications with an explicit comparison method."""
+    import math
+    now_ms = datetime.now().timestamp() * 1000 if now_ms is None else now_ms
+    if not isinstance(pack, dict) or type(pack.get('version')) is not int or pack['version'] != 1:
+        return None
+    if pack.get('method') != FORECAST_SNAPSHOT_METHOD:
+        return None
+    generated = pack.get('generatedAt')
+    if type(generated) not in (int, float) or not 0 < generated < 1e16 or not math.isfinite(generated):
+        return None
+    if generated <= 0 or not 0 <= now_ms - generated <= 48 * 60 * 60 * 1000:
+        return None
+    days = pack.get('days')
+    if not isinstance(days, list) or not 1 <= len(days) <= 16:
+        return None
+    clean_days, seen = [], set()
+    for day in days:
+        if not isinstance(day, dict):
+            return None
+        date = day.get('date')
+        if not isinstance(date, str) or len(date) != 10 or date in seen:
+            return None
+        try:
+            if datetime.strptime(date, '%Y-%m-%d').date().isoformat() != date:
+                return None
+        except ValueError:
+            return None
+        seen.add(date)
+        metrics = day.get('metrics')
+        if not isinstance(metrics, dict) or set(metrics) != set(FORECAST_METRICS):
+            return None
+        clean_metrics = {}
+        for key in FORECAST_METRICS:
+            metric = metrics[key]
+            if metric is None:
+                clean_metrics[key] = None
+                continue
+            if not isinstance(metric, dict):
+                return None
+            value, coverage = metric.get('value'), metric.get('coverage')
+            if type(value) not in (int, float) or not -1e308 <= value <= 1e308 or not math.isfinite(value):
+                return None
+            if not isinstance(coverage, str) or not 1 <= len(coverage) <= 65536:
+                return None
+            if key == 'rain' and value < 0:
+                return None
+            if key in ('sun80', 'drySunny', 'gust75') and not 0 <= value <= 100:
+                return None
+            clean_metrics[key] = {'value': value, 'coverage': coverage}
+        clean_days.append({'date': date, 'metrics': clean_metrics})
+    clean = {'version': 1, 'method': FORECAST_SNAPSHOT_METHOD,
+             'generatedAt': generated, 'days': clean_days}
+    if not any(metric for day in clean_days for metric in day['metrics'].values()):
+        return None
+    if len(json.dumps(clean, ensure_ascii=False, allow_nan=False).encode('utf-8')) > FORECAST_SNAPSHOT_LIMIT:
+        return None
+    return clean
+
+
+def prior_forecast_snapshot(now_ms: float | None = None) -> dict | None:
+    """Fetch one prior public snapshot, without retries or private cache substitutes."""
+    from urllib.request import Request, urlopen
+    from urllib.parse import urljoin
+    base = os.environ.get('PUBLISHED_PAGES_URL',
+        'https://dcschroder-alt.github.io/ricoweer-kaarten/').rstrip('/') + '/'
+    try:
+        with urlopen(Request(urljoin(base, 'forecast-snapshot.json'),
+                    headers={'User-Agent': 'Ricoweer-publication-compare/1.0'}), timeout=8) as response:
+            raw = response.read(FORECAST_SNAPSHOT_LIMIT + 1)
+        if len(raw) > FORECAST_SNAPSHOT_LIMIT:
+            raise ValueError('vergelijkingsbestand groter dan 1 MiB')
+        pack = validate_forecast_snapshot(json.loads(raw), now_ms=now_ms)
+        if pack is None:
+            raise ValueError('vergelijkingsbestand ongeldig, ouder dan 48 uur of uit de toekomst')
+        return pack
+    except Exception as exc:
+        print('Vorige publicatie niet vergelijkbaar:', str(exc)[:160], flush=True)
+        return None
+
+
+def compare_forecast_snapshots(previous: object, current: object,
+                               now_ms: float | None = None) -> dict:
+    """Compare only matching date, metric and canonical coverage; never infer a model run."""
+    import math
+    now_ms = datetime.now().timestamp() * 1000 if now_ms is None else now_ms
+    result = {'title': 'Veranderd sinds vorige publicatie', 'status': 'unavailable',
+              'changes': [], 'note': 'Vergelijking tijdelijk niet beschikbaar: onvoldoende actuele gegevens.',
+              'compared': 0, 'coverageChanged': 0, 'previousAt': None}
+    current = validate_forecast_snapshot(current, now_ms=now_ms)
+    if current is None or not any(metric for day in current['days'] for metric in day['metrics'].values()):
+        return result
+    previous = validate_forecast_snapshot(previous, now_ms=now_ms)
+    if previous is None or previous['generatedAt'] > current['generatedAt']:
+        result.update(status='baseline', note='Geen bruikbare vorige publicatie beschikbaar; vergelijking vanaf de volgende publicatie.')
+        return result
+    result['previousAt'] = previous['generatedAt']
+    old_days = {day['date']: day['metrics'] for day in previous['days']}
+    candidates = []
+    for day in current['days']:
+        old_metrics = old_days.get(day['date'])
+        if old_metrics is None:
+            continue
+        for key, threshold in FORECAST_METRICS.items():
+            old, new = old_metrics[key], day['metrics'][key]
+            if old is None or new is None:
+                continue
+            if old['coverage'] != new['coverage']:
+                result['coverageChanged'] += 1
+                continue
+            delta = new['value'] - old['value']
+            if not math.isfinite(delta):
+                continue
+            result['compared'] += 1
+            if abs(delta) < threshold:
+                continue
+            date = datetime.strptime(day['date'], '%Y-%m-%d')
+            label = ('ma', 'di', 'wo', 'do', 'vr', 'za', 'zo')[date.weekday()] + date.strftime(' %d-%m')
+            amount = str(math.floor(abs(delta) + 0.5))
+            direction = 'hoger' if delta > 0 else 'lager'
+            if key == 'tx':
+                detail = f'maximumtemperatuur (mediaan) {amount} °C {direction}'
+            elif key == 'rain':
+                detail = f'neerslag (mediaan) {amount} mm ' + ('meer' if delta > 0 else 'minder')
+            else:
+                description = {'sun80': 'kans op zonnig weer', 'drySunny': 'kans op droog en vrij zonnig weer',
+                               'gust75': 'kans op windstoten ≥75 km/u'}[key]
+                detail = f'{description} {amount} procentpunt {direction}'
+            candidates.append({'date': day['date'], 'metric': key, 'delta': delta,
+                               'text': f'{label}: {detail}.'})
+    # Largest changes relative to each metric's threshold, then earliest date.
+    candidates.sort(key=lambda item: (-abs(item['delta']) / FORECAST_METRICS[item['metric']],
+                                     item['date'], list(FORECAST_METRICS).index(item['metric'])))
+    result['changes'] = candidates[:3]
+    if candidates:
+        result.update(status='changed', note='Vergelijking van dezelfde dagen, bron en dekking. Drempels: 1 °C · 2 mm · 15 procentpunt.')
+    elif result['compared']:
+        result.update(status='unchanged', note='Geen relevante verandering in de vergelijkbare gegevens. Drempels: 1 °C · 2 mm · 15 procentpunt.')
+    elif result['coverageChanged']:
+        result.update(status='coverage_changed', note='Bron of dekking gewijzigd; geen zuivere weersvergelijking beschikbaar.')
+    else:
+        result.update(status='no_overlap', note='Nog geen gelijke dagen met vergelijkbare gegevens beschikbaar.')
+    if result['coverageChanged'] and result['compared']:
+        result['note'] += ' Gewijzigde bron of dekking is niet als weersverandering meegeteld.'
+    return result
+
+
+def write_forecast_snapshot(pack: object, destination: Path,
+                            now_ms: float | None = None, previous: object = None) -> bool:
+    """Call only after every final PNG check; replace the publication sidecar atomically."""
+    clean = validate_forecast_snapshot(pack, now_ms=now_ms)
+    retained = clean is None
+    if retained:
+        # Optional API outages must not erase a still-valid public baseline.
+        # Revalidate at commit time, preserving its original generatedAt.
+        clean = validate_forecast_snapshot(previous, now_ms=now_ms)
+    if clean is None:
+        # A stale local sidecar must not masquerade as this publication's data.
+        destination.unlink(missing_ok=True)
+        print('Geen geldige actuele vergelijkingsgegevens om op te slaan.', flush=True)
+        return False
+    temporary = destination.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps(clean, ensure_ascii=False, separators=(',', ':'),
+                                    allow_nan=False), encoding='utf-8')
+    temporary.replace(destination)
+    if retained:
+        print('Vorige vergelijkingsgegevens behouden met oorspronkelijke publicatietijd.', flush=True)
+    return True
+
+
 def read_scan_cache(expected_dates: list[str]) -> dict | None:
     """GitHub Actions cache is private to the repo job, never published as a Pages PNG."""
     try:
@@ -206,6 +382,7 @@ async def make_images() -> None:
     cached_scan = read_scan_cache(expected)
     print(f"Dagen voor WordPress: morgen {expected[0]}, overmorgen {expected[1]}", flush=True)
     previous_ec46 = prior_ec46_snapshot()
+    previous_forecast = prior_forecast_snapshot()
     errors = []
     throttled_urls = set()
     print("API-beleid: geen oude modelscan als nieuw; HTTP 429 wordt afzonderlijk gemeld.", flush=True)
@@ -432,9 +609,38 @@ async def make_images() -> None:
   const max=r=>Math.round(r.max), mm=r=>Math.round(r.rain||0);
   const wet=r=>Number.isFinite(r.rain)?r.rain>=3:/regenachtig|regen/.test(r.type);
   const showers=r=>Number.isFinite(r.rain)?r.rain>=.5:/bui/.test(r.type);
-  const sunny=r=>Number.isFinite(r.sun)?r.sun>=4:/zon/.test(r.type);
+  // Same NOAA day length as the sunshine plumes, using daily values only.
+  const daylightHours=date=>{
+    const noon=new Date(date+'T12:00:00Z');
+    if(!Number.isFinite(noon.getTime()))return null;
+    const year=noon.getUTCFullYear(),day=Math.floor((noon.getTime()-Date.UTC(year,0,1))/86400000)+1;
+    const leap=year%4===0&&(year%100!==0||year%400===0),g=2*Math.PI*(day-1)/(leap?366:365);
+    const dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)
+      +.000907*Math.sin(2*g)-.002697*Math.cos(3*g)+.00148*Math.sin(3*g);
+    const lat=52.1*Math.PI/180;
+    const cosine=(Math.cos(90.833*Math.PI/180)-Math.sin(lat)*Math.sin(dec))/(Math.cos(lat)*Math.cos(dec));
+    return cosine>=1?0:cosine<=-1?24:24*Math.acos(cosine)/Math.PI;
+  };
+  const sunLevel=r=>{
+    const length=daylightHours(r.date);
+    if(Number.isFinite(r.sun)&&r.sun>=0&&Number.isFinite(length)&&length>0)
+      return r.sun<=length*.2?0:r.sun<length*.4?1:r.sun<length*.6?2:r.sun<length*.8?3:4;
+    if(/vrij zonnig/.test(r.type))return 3;
+    if(/zonnig|veel zon/.test(r.type))return 4;
+    if(/zon en wolken|wolken en zon/.test(r.type))return 2;
+    if(/veel bewolking|weinig zon|af en toe zon/.test(r.type))return 1;
+    if(/geheel bewolkt|grijs/.test(r.type))return 0;
+    return null;
+  };
+  const sunny=r=>{const level=sunLevel(r);return level!==null&&level>=2};
   const cloud=r=>/bewolk|grijs/.test(r.type);
-  const description=r=>wet(r)?'regenachtig':showers(r)?'kans op buien':sunny(r)?'geregeld zon':cloud(r)?'veel bewolking':'overwegend droog';
+  const description=r=>{
+    if(wet(r))return 'regenachtig';
+    if(showers(r))return 'kans op buien';
+    const level=sunLevel(r);
+    return level===null?(cloud(r)?'overwegend bewolkt':'overwegend droog'):
+      ['geheel bewolkt','bewolkt met af en toe zon','een mix van zon en wolken','vrij zonnig','zonnig'][level];
+  };
   const dateNL=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const first=rows[0],second=rows[1],later=rows.slice(2);
   const a=cap(day(first)),b=day(second);
@@ -747,6 +953,7 @@ async def make_images() -> None:
             # Optionele, werkelijk regionale ECMWF/GEFS-pluimen. Bronstoring mag
             # de dagverwachting of de succesvolle kaartenexport nooit blokkeren.
             plume_image_url = None
+            plume_info = {}
             try:
                 plume_info = await forecast.evaluate(r"""async (root) => {
   const rows = [...root.querySelectorAll('.rico5DayRow')];
@@ -761,7 +968,7 @@ async def make_images() -> None:
   const models = ['ecmwf_ifs025_ensemble','ncep_gefs025'];
   const fetchedAt=Date.now();
   const baseVars = ['temperature_2m','precipitation','snowfall'];
-  const vars = [...baseVars,'sunshine_duration'];
+  const vars = [...baseVars,'sunshine_duration','wind_gusts_10m'];
   const medianOf=a=>{
     if(!a.length)return null;
     const b=[...a].sort((x,y)=>x-y),mid=Math.floor(b.length/2);
@@ -818,7 +1025,7 @@ async def make_images() -> None:
     const q = new URLSearchParams({
       latitude:places.map(p=>p.lat).join(','),longitude:places.map(p=>p.lon).join(','),
       hourly:fields.join(','),models:model,timezone:'Europe/Amsterdam',
-      forecast_days:'12',precipitation_unit:'mm'
+      forecast_days:'12',precipitation_unit:'mm',wind_speed_unit:'kmh'
     });
     if(withDaylight)q.set('daily','daylight_duration');
     const ctl = new AbortController();
@@ -827,13 +1034,16 @@ async def make_images() -> None:
       const response=await fetch('https://ensemble-api.open-meteo.com/v1/ensemble?'+q.toString(),
         {signal:ctl.signal,cache:'no-store'});
       if(!response.ok){
-        // Only unsupported optional sunshine fields may cause a reduced retry.
+        // Only an explicitly unsupported optional field causes a reduced retry.
         // Rate limits and general outages must not multiply requests.
-        const reason=response.status===400?await response.text():'';
+        let reason=response.status===400?await response.text():'';
+        try{reason=JSON.parse(reason).reason||reason}catch(_){}
         const unsupported=/unsupported|not supported|not available|invalid|cannot initialize|unknown/i.test(reason);
-        if(unsupported&&/sunshine_duration/i.test(reason)&&fields.includes('sunshine_duration')){
-          console.warn('Zonduur niet ondersteund; bestaande pluimen blijven beschikbaar',model);
-          return await fetchModel(model,baseVars,false);
+        for(const field of ['wind_gusts_10m','sunshine_duration']){
+          if(unsupported&&new RegExp('\\b'+field+'\\b','i').test(reason)&&fields.includes(field)){
+            console.warn('Optioneel ensembleveld niet ondersteund; overige velden blijven behouden',model,field);
+            return await fetchModel(model,fields.filter(value=>value!==field),withDaylight);
+          }
         }
         if(unsupported&&/daylight_duration/i.test(reason)&&withDaylight){
           console.warn('Daglichtduur lokaal astronomisch berekend',model);
@@ -853,53 +1063,112 @@ async def make_images() -> None:
         members[variable]=memberSuffixes.filter(s=>sites.every(site=>
           Array.isArray(site.hourly?.[variable+'_'+s])));
       }
-      const data={model,days:{}};
+      const data={model,days:{},grid:sites.map(site=>[
+        site.latitude,site.longitude,site.utc_offset_seconds
+      ].join(',')).join(';')};
       const sunIndices=sites.map(sunTimeIndex);
+      const fullDayValues=(variable,suffix,siteIndex,date)=>{
+        const src=sites[siteIndex].hourly?.[variable+'_'+suffix];
+        if(!Array.isArray(src))return null;
+        const values=sunIntervals[date].map(end=>{
+          const index=sunIndices[siteIndex].get(end);
+          return index===undefined?null:src[index];
+        });
+        return values.length&&values.every(v=>Number.isFinite(v)&&v>=0&&
+          (variable!=='sunshine_duration'||v<=3600))?values:null;
+      };
       for(const date of dates){
-        data.days[date]={};
+        data.days[date]={coverage:{}};
         const samples=sites.map(site=>(site.hourly.time||[])
           .map((t,i)=>String(t).slice(0,10)===date?i:-1).filter(i=>i>=0));
         for(const [variable,type] of [['temperature_2m','tx'],['temperature_2m','tn'],
                      ['precipitation','rain'],['snowfall','snow']]){
-          const values=[];
+          const values=[],coverage=[];
           for(const suffix of members[variable]){
-            const regional=[];
+            const regional=[],locations=[];
             for(let j=0;j<sites.length;j++) {
               const src=sites[j].hourly[variable+'_'+suffix];
-              const nums=samples[j].map(i=>src[i]).filter(Number.isFinite);
-              if(nums.length<(type==='tx'?20:12))continue;
+              // Accumulations use the same complete local day as the combined
+              // dry/sunny event; temperature keeps the existing day samples.
+              const accumulated=type==='rain'||type==='snow';
+              const nums=accumulated?fullDayValues(variable,suffix,j,date):
+                samples[j].map(i=>src[i]).filter(Number.isFinite);
+              if(!nums||(accumulated?!nums.length:nums.length<(type==='tx'?20:12)))continue;
               const v=type==='tx'?Math.max(...nums):type==='tn'?Math.min(...nums):
                  nums.reduce((a,b)=>a+b,0);
               regional.push(v);
+              const mask=accumulated?'full':samples[j].reduce((bits,index,k)=>
+                bits+(Number.isFinite(src[index])?2**k:0),0).toString(36);
+              locations.push(j+':'+mask);
             }
             if(regional.length<2)continue;
             regional.sort((a,b)=>a-b);
             values.push(regional[Math.floor(regional.length/2)]);
+            coverage.push(suffix+'@'+locations.join(','));
           }
           data.days[date][type]=values;
+          data.days[date].coverage[type]=coverage.sort();
         }
         const daylight=sites.map((site,j)=>daylightFor(site,date,places[j]));
         data.days[date].daylight=medianOf(daylight.filter(Number.isFinite));
-        const sun=[],sunPercent=[];
+        const sun=[],sunPercent=[],sunCoverage=[],fractionCoverage=[];
         for(const suffix of members.sunshine_duration){
-          const hours=[],fractions=[];
+          const hours=[],fractions=[],sunSites=[],fractionSites=[];
           for(let j=0;j<sites.length;j++){
-            const values=sunIntervals[date].map(end=>{
-              const i=sunIndices[j].get(end);
-              return i===undefined?null:sites[j].hourly['sunshine_duration_'+suffix][i];
-            });
             // A missing hour is not zero sunshine. Require every interval.
-            if(!values.length||!values.every(v=>Number.isFinite(v)&&v>=0&&v<=3600))continue;
+            const values=fullDayValues('sunshine_duration',suffix,j,date);
+            if(!values)continue;
             const total=values.reduce((a,b)=>a+b,0)/3600;
             hours.push(total);
-            if(Number.isFinite(daylight[j])&&daylight[j]>0)
+            sunSites.push(j);
+            if(Number.isFinite(daylight[j])&&daylight[j]>0){
               fractions.push(Math.max(0,Math.min(100,total/daylight[j]*100)));
+              fractionSites.push(j+':'+daylight[j].toFixed(4));
+            }
           }
-          if(hours.length>=2)sun.push(medianOf(hours));
-          if(fractions.length>=2)sunPercent.push(medianOf(fractions));
+          if(hours.length>=2){sun.push(medianOf(hours));sunCoverage.push(suffix+'@'+sunSites.join(','));}
+          if(fractions.length>=2){sunPercent.push(medianOf(fractions));fractionCoverage.push(suffix+'@'+fractionSites.join(','));}
         }
         data.days[date].sun=sun;
         data.days[date].sunPercent=sunPercent;
+        data.days[date].coverage.sun=sunCoverage.sort();
+        data.days[date].coverage.sunPercent=fractionCoverage.sort();
+        // Joint events must be paired BEFORE any spatial aggregation. A dry
+        // member/location cannot be combined with a different sunny member.
+        const localJoint=[],jointCoverage=[];
+        for(let j=0;j<sites.length;j++){
+          if(!Number.isFinite(daylight[j])||daylight[j]<=0)continue;
+          const events=[],paired=[];
+          for(const suffix of memberSuffixes){
+            const sunlight=fullDayValues('sunshine_duration',suffix,j,date);
+            const rain=fullDayValues('precipitation',suffix,j,date);
+            if(!sunlight||!rain)continue;
+            const sunHours=sunlight.reduce((a,b)=>a+b,0)/3600;
+            const rainMm=rain.reduce((a,b)=>a+b,0);
+            events.push(rainMm<.3&&sunHours/daylight[j]>=.6?1:0);
+            paired.push(suffix);
+          }
+          if(events.length>=5){
+            localJoint.push(100*events.reduce((a,b)=>a+b,0)/events.length);
+            jointCoverage.push(j+':'+daylight[j].toFixed(4)+'@'+paired.sort().join(','));
+          }
+        }
+        data.days[date].drySunny=localJoint.length>=2?
+          localJoint.reduce((a,b)=>a+b,0)/localJoint.length:null;
+        data.days[date].coverage.drySunny=jointCoverage.sort();
+        // Coastal gusts use only the coastal model point. Inland wind must
+        // never dilute a coastal maximum or stand in for absent coastal data.
+        const gust=[],gustCoverage=[];
+        for(const suffix of memberSuffixes){
+          const key='wind_gusts_10m_'+suffix;
+          const unit=sites[0].hourly_units?.[key]??sites[0].hourly_units?.wind_gusts_10m;
+          if(unit!=='km/h')continue;
+          const values=fullDayValues('wind_gusts_10m',suffix,0,date);
+          if(!values)continue;
+          gust.push(Math.max(...values));gustCoverage.push(suffix+'@0:full');
+        }
+        data.days[date].gust=gust;
+        data.days[date].coverage.gust=gustCoverage.sort();
       }
       return data;
     }finally{clearTimeout(timer)}
@@ -969,9 +1238,32 @@ async def make_images() -> None:
     }).filter(Boolean);
     return stats.length?stats[0].map((_,i)=>stats.reduce((s,a)=>s+a[i],0)/stats.length):null;
   };
+  const drySunnyChance=date=>{
+    const probabilities=available.map(m=>m.days[date]?.drySunny).filter(Number.isFinite);
+    return probabilities.length?probabilities.reduce((a,b)=>a+b,0)/probabilities.length:null;
+  };
+  const coverageFor=(date,field)=>available.filter(m=>field==='drySunny'?
+      Number.isFinite(m.days[date]?.drySunny):(m.days[date]?.[field]||[]).length>=5)
+    .map(m=>m.model+'|'+m.grid+'|'+(m.days[date].coverage[field]||[]).join(';')).sort().join('||');
+  const snapshotMetric=(date,field,value)=>Number.isFinite(value)?
+    {value,coverage:coverageFor(date,field)}:null;
+  const daily=dates.map(date=>({date,tx:tempStats(date,'tx'),rain:tempStats(date,'rain'),
+    sun80:percentage('sunPercent',value=>value>=80,date),drySunny:drySunnyChance(date),
+    gust:[50,75,90].map(limit=>percentage('gust',value=>value>=limit,date))}));
+  // Only public, daily summaries and coverage signatures are persisted; fetchedAt
+  // is a publication comparison timestamp, never evidence of a new model run.
+  const snapshot={version:1,method:'randstad-daylight-v1',generatedAt:fetchedAt,
+    days:daily.map(day=>({date:day.date,metrics:{
+      tx:snapshotMetric(day.date,'tx',day.tx?.[1]),
+      rain:snapshotMetric(day.date,'rain',day.rain?.[1]),
+      sun80:snapshotMetric(day.date,'sunPercent',day.sun80),
+      drySunny:snapshotMetric(day.date,'drySunny',day.drySunny),
+      gust75:snapshotMetric(day.date,'gust',day.gust[1])
+    }}))};
   const modelName=model=>model==='ecmwf_ifs025_ensemble'?'ECMWF ENS':model==='ncep_gefs025'?'GFS GEFS':model;
   const sunModels=available.filter(m=>dates.some(d=>(m.days[d]?.sun||[]).length>=5));
   const sunChanceModels=available.filter(m=>dates.some(d=>(m.days[d]?.sunPercent||[]).length>=5));
+  const gustModels=available.filter(m=>dates.some(d=>(m.days[d]?.gust||[]).length>=5));
   const sunThresholds=[40,60,80];
   const sunColors=['#fff0ad','#f4c442','#dc8710'];
   const daylightForDate=date=>medianOf(places.map(p=>astronomicalDaylightHours(date,p.lat)).filter(Number.isFinite));
@@ -1004,6 +1296,8 @@ async def make_images() -> None:
     {title:'☀️ Zonkans',detail:'Kans op minstens 40%, 60% of 80% van de daglichtduur zon · grens beweegt per dag mee',kind:'sun-chance'},
     {title:'☀️ Zonpluim',detail:'Zonuren per dag · mediaan en P20–P80-band · schaal past zich automatisch aan',kind:'sun-plume',color:'#cd8108'}
   );
+  charts.push({title:'💨 Windstootkans · Randstadkust',
+    detail:'Kans op maximale windstoot ≥ 50, 75 of 90 km/u per dag · kustpunt bij Hoek van Holland',kind:'gust-chance'});
   const ns='http://www.w3.org/2000/svg';
   const make=(name,attrs={},txt)=>{const node=document.createElementNS(ns,name);for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));if(txt!==undefined)node.textContent=txt;return node};
   const section=document.createElement('section'); section.id='ricoExportRandstadPlumes';
@@ -1012,7 +1306,7 @@ async def make_images() -> None:
   heading.style.cssText='font-weight:800;font-size:18px;margin:0 0 4px';section.appendChild(heading);
   const note=document.createElement('div');
   note.textContent=available.length?available.map(m=>modelName(m.model)).join(' + ')+
-    ' · regionale mediaan · ensemble-aanvraag '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(fetchedAt)):
+    ' · regiosteekproef (wind: kustpunt) · opgehaald '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(fetchedAt)):
     'Ensemblegegevens tijdelijk niet beschikbaar; geen kansen ingevuld.';
   note.style.cssText='font-size:11px;color:#536f83;margin-bottom:10px';section.appendChild(note);
   const short=date=>new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',timeZone:'UTC'})
@@ -1023,13 +1317,15 @@ async def make_images() -> None:
     const title=document.createElement('div');title.textContent=chart.title;title.style.cssText='font-weight:800;font-size:14px;margin:0 8px 2px';card.appendChild(title);
     const detail=document.createElement('div');detail.textContent=chart.detail;detail.style.cssText='font-size:11px;margin:0 8px 7px;color:#637b8d';card.appendChild(detail);
     const svg=make('svg',{viewBox:chart.kind==='sun-chance'?'0 0 520 245':'0 0 520 228',width:'100%',height:'auto',role:'img','aria-label':chart.title});
-    const x=i=>54+i*49, top=24,bottom=187;
+    // Keep even the left-hand dual bar clear of the y-axis labels.
+    const x=i=>70+i*47, top=24,bottom=187;
     let samples;
     if(chart.kind==='temp')samples=dates.map(d=>({max:tempStats(d,'tx'),min:tempStats(d,'tn')}));
     else if(chart.kind==='rain-plume')samples=dates.map(d=>tempStats(d,'rain'));
     else if(chart.kind==='rain-chance')samples=dates.map(d=>[1,3,10].map(limit=>percentage('rain',x=>x>=limit,d)));
     else if(chart.kind==='sun-chance')samples=dates.map(d=>sunThresholds.map(limit=>percentage('sunPercent',x=>x>=limit,d)));
     else if(chart.kind==='sun-plume')samples=dates.map(d=>tempStats(d,'sun'));
+    else if(chart.kind==='gust-chance')samples=dates.map(d=>[50,75,90].map(limit=>percentage('gust',value=>value>=limit,d)));
     else if(chart.kind==='dual-chance')samples=dates.map(d=>({
       frost:percentage(chart.field,chart.test,d),
       ice:percentage(chart.otherField,chart.otherTest,d)
@@ -1060,6 +1356,10 @@ async def make_images() -> None:
     }else if(chart.kind==='rain-chance'){
       const peak=samples.map((v,i)=>({i,v:v[0]})).filter(o=>Number.isFinite(o.v)).sort((a,b)=>b.v-a.v)[0];
       summary.textContent=peak?'Kans op ≥ 1 mm: maximaal '+Math.round(peak.v)+'% op '+short(dates[peak.i]):'Neerslagkansen niet beschikbaar';
+    }else if(chart.kind==='gust-chance'){
+      const peak=samples.map((values,i)=>({i,value:values[1]})).filter(o=>Number.isFinite(o.value)).sort((a,b)=>b.value-a.value)[0];
+      summary.textContent=peak&&peak.value>0?'Grootste kans op ≥ 75 km/u: '+short(dates[peak.i])+' · '+Math.round(peak.value)+'%':
+        peak?'Geen beschikbaar lid haalt 75 km/u; de lichtste staven tonen de kans op ≥ 50 km/u.':'Windstootkansen aan de kust niet beschikbaar';
     }else if(chart.kind==='sun-chance'){
       const peak=samples.map((v,i)=>({i,v:v[2]})).filter(o=>Number.isFinite(o.v)).sort((a,b)=>b.v-a.v)[0];
       summary.textContent=peak&&peak.v>0?'Grootste kans op een zonnige dag: '+short(dates[peak.i])+' · '+Math.round(peak.v)+'% kans op ≥ 80% zon':
@@ -1110,7 +1410,7 @@ async def make_images() -> None:
       section.appendChild(card);
       continue;
     }
-    if(samples.every(v=>chart.kind==='dual-chance'?(v.frost===null&&v.ice===null):chart.kind==='temp'?!v.max&&!v.min:['rain-plume','sun-plume'].includes(chart.kind)?!v:['rain-chance','sun-chance'].includes(chart.kind)?v.every(x=>!Number.isFinite(x)):v===null)){
+    if(samples.every(v=>chart.kind==='dual-chance'?(v.frost===null&&v.ice===null):chart.kind==='temp'?!v.max&&!v.min:['rain-plume','sun-plume'].includes(chart.kind)?!v:['rain-chance','sun-chance','gust-chance'].includes(chart.kind)?v.every(x=>!Number.isFinite(x)):v===null)){
       const no=document.createElement('div');no.textContent='Geen bruikbare ensemblegegevens voor deze grafiek';
       no.style.cssText='color:#687f93;font-size:12px;padding:25px 10px';card.appendChild(no);
     }else{
@@ -1141,7 +1441,7 @@ async def make_images() -> None:
         chart.kind==='sun-plume'?Array.from({length:high/(high<=6?1:2)+1},(_,i)=>i*(high<=6?1:2)):[0,25,50,75,100];
       for(const v of marks){
         const yy=y(v),zero=chart.kind==='temp'&&v===0,cold=chart.kind==='temp'&&v===-5;
-        const attrs={x1:54,y1:yy,x2:499,y2:yy,
+        const attrs={x1:58,y1:yy,x2:505,y2:yy,
           stroke:zero?'#245779':cold?'#7798ae':'#cfdee8',
           'stroke-width':zero?2.2:cold?1.55:1};
         if(cold)attrs['stroke-dasharray']='5 4';
@@ -1171,6 +1471,22 @@ async def make_images() -> None:
               'font-size':10,'font-weight':800,fill:color},Math.round(peak.value)+'%'));
           }
         }
+      }else if(chart.kind==='gust-chance'){
+        const colors=['#92c4dc','#5477a6','#554479'];
+        samples.forEach((values,i)=>{
+          if(!values.every(Number.isFinite)){
+            svg.appendChild(make('text',{x:x(i),y:bottom-6,'font-size':14,'text-anchor':'middle',fill:'#72828a'},'—'));return;
+          }
+          const [p50,p75,p90]=values,portions=[Math.max(0,p50-p75),Math.max(0,p75-p90),p90];
+          let base=0;
+          portions.forEach((amount,k)=>{
+            const upper=Math.min(100,base+amount);
+            if(amount>0)svg.appendChild(make('rect',{x:x(i)-12,y:y(upper),width:24,
+              height:Math.max(0,y(base)-y(upper)),fill:colors[k],stroke:'#fff','stroke-width':.45}));
+            base=upper;
+          });
+          if(p50===0)svg.appendChild(make('text',{x:x(i),y:bottom-6,'font-size':10,'text-anchor':'middle',fill:'#536477'},'0%'));
+        });
       }else if(chart.kind==='sun-chance'){
         samples.forEach((values,i)=>{
           if(!values.every(Number.isFinite)){
@@ -1306,6 +1622,18 @@ async def make_images() -> None:
         const detail=document.createElement('div');detail.textContent='De kleuren vormen elkaar uitsluitende klassen. De totale staafhoogte is de kans op ≥ 1 mm; geen dubbeltelling.';
         detail.style.cssText='font-size:10px;padding:0 9px 5px;color:#5b7587';card.appendChild(detail);
       }
+      if(chart.kind==='gust-chance'){
+        const key=document.createElement('div');key.style.cssText='display:flex;flex-wrap:wrap;gap:12px;padding:2px 9px 5px;font-size:11px;color:#43556e';
+        for(const [label,color] of [['50–<75 km/u','#92c4dc'],['75–<90 km/u','#5477a6'],['≥ 90 km/u','#554479']]){
+          const item=document.createElement('span');item.style.cssText='display:inline-flex;align-items:center;gap:5px';
+          const swatch=document.createElement('span');swatch.style.cssText='width:11px;height:11px;border-radius:2px;background:'+color;
+          item.appendChild(swatch);item.appendChild(document.createTextNode(label));key.appendChild(item);
+        }
+        card.appendChild(key);
+        const help=document.createElement('div');help.style.cssText='font-size:10px;padding:2px 9px 5px;color:#5b6d80';
+        help.textContent='Staafhoogte: kans op ≥ 50 km/u; de kleuren zijn afzonderlijke klassen zonder dubbeltelling. Modelpunt 51,98° N / 4,13° O, geen maximum over de hele kust. Dit zijn modeldrempels, geen officiële waarschuwingscodes.';
+        card.appendChild(help);
+      }
       if(chart.kind==='rain-plume'){
         const key=document.createElement('div');
         key.style.cssText='display:flex;gap:13px;flex-wrap:wrap;padding:2px 9px 5px;font-size:11px;color:#34536d';
@@ -1381,22 +1709,30 @@ async def make_images() -> None:
       source.textContent=sources.length?'Zonbron: '+sources.map(m=>modelName(m.model)).join(' + ')+' · beschikbare bronnen tellen even zwaar; dekking kan per dag verschillen.':'Geen modelbron met voldoende volledige zongegevens beschikbaar.';
       card.appendChild(source);
     }
+    if(chart.kind==='gust-chance'){
+      const source=document.createElement('div');source.style.cssText='font-size:10px;padding:2px 9px 3px;color:#687b86';
+      source.textContent=gustModels.length?'Windstootbron: '+gustModels.map(m=>modelName(m.model)).join(' + ')+' · beschikbare bronnen tellen even zwaar; dekking kan per dag verschillen.':'Geen modelbron met voldoende volledige windstootgegevens beschikbaar.';
+      card.appendChild(source);
+    }
     section.appendChild(card);
   }
   const source=document.createElement('div');
   source.textContent='Neerslagverwachting: dagelijkse ensemblemediaan P50 (mm) als staven; P20–P80 als aanvullende spreiding voor natste dagen; modelkwantielen per bron, daarna gemiddeld over beschikbare bronnen. Neerslagkans: drempels ≥ 1, 3 en 10 mm/dag, gestapeld zonder dubbeltelling. Modelkansen = aandeel ensembleleden; geen gekalibreerde kans. Randstad-steekproef: kust, west en Utrecht/Flevoland. Ensemble-ophaaltijd is niet de modelruntijd. Ontbrekende waarden tellen niet mee.';
   source.textContent+=' Zon: volledige lokale dagen; kansen op 40/60/80% van de astronomische daglichtduur per locatie. Zonpluim: P20/P50/P80 per model, daarna gemiddeld. Minstens vijf bruikbare leden per bron en dag; ontbrekende zonuren worden niet nul.';
+  source.textContent+=' Windstoten: dagmaximum op het kustpunt, volledige lokale dagen en minstens vijf leden per bron. Droog en vrij zonnig: < 0,3 mm én ≥ 60% zon in hetzelfde lid en op dezelfde plek; gemiddelde lokale kans van minstens twee regiopunten per bron.';
   source.style.cssText='font-size:10px;color:#5b7587';section.appendChild(source);
   const risks=root.querySelector('.ricoRiskBox');
   if(risks)risks.insertAdjacentElement('afterend',section);
   else root.appendChild(section);
   return {available:available.map(m=>m.model),plots:charts.map(c=>c.title),dateCount:dates.length,
     sunshineSources:sunModels.map(m=>m.model),sunChanceSources:sunChanceModels.map(m=>m.model),
+    gustSources:gustModels.map(m=>m.model),daily,snapshot,
     fetchedAt:available.length?fetchedAt:null,
     scanAt:Number(root.dataset.scanSavedAt)||null};
 }
 """)
-                print('Randstad-pluimen:', json.dumps(plume_info,ensure_ascii=False),flush=True)
+                print('Randstad-pluimen:', json.dumps({key:value for key,value in plume_info.items()
+                    if key not in ('daily','snapshot')},ensure_ascii=False),flush=True)
                 if plume_info.get('scanAt') and plume_info.get('fetchedAt'):
                     print('Modelscan versus ensemble-ophaalmeting (geen claim over run):',
                           {'dagscan': plume_info['scanAt'], 'ensemble_opgehaald': plume_info['fetchedAt']},flush=True)
@@ -1426,16 +1762,31 @@ async def make_images() -> None:
               const rows=[...root.querySelectorAll('.rico5DayRow')].slice(0,5);
               if(rows.length!==5)throw Error('Geen vijf volledige Randstad-dagen voor de overzichtsstrook');
               const number=(node,key)=>{const raw=node.dataset[key];return raw==null||raw===''?null:Number(raw)};
-              const symbol=(type,rain)=>{
+              const stripDaylightHours=date=>{
+                const noon=new Date(date+'T12:00:00Z');
+                if(!Number.isFinite(noon.getTime()))return null;
+                const year=noon.getUTCFullYear(),day=Math.floor((noon.getTime()-Date.UTC(year,0,1))/86400000)+1;
+                const leap=year%4===0&&(year%100!==0||year%400===0),g=2*Math.PI*(day-1)/(leap?366:365);
+                const dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)
+                  +.000907*Math.sin(2*g)-.002697*Math.cos(3*g)+.00148*Math.sin(3*g);
+                const lat=52.1*Math.PI/180;
+                const cosine=(Math.cos(90.833*Math.PI/180)-Math.sin(lat)*Math.sin(dec))/(Math.cos(lat)*Math.cos(dec));
+                return cosine>=1?0:cosine<=-1?24:24*Math.acos(cosine)/Math.PI;
+              };
+              const symbol=(type,rain,sun,date)=>{
                 const t=(type||'').toLowerCase();
                 if(/onweer/.test(t))return '⛈️';
                 if(/sneeuw/.test(t))return '🌨️';
                 if(/regenachtig|regen/.test(t)||Number.isFinite(rain)&&rain>=3)return '🌧️';
                 if(/bui/.test(t)||Number.isFinite(rain)&&rain>=1)return '🌦️';
-                if(/zonnig|veel zon/.test(t))return '☀️';
-                if(/vrij zonnig/.test(t))return '🌤️';
-                if(/zon/.test(t))return '⛅';
                 if(/mist|nevel/.test(t))return '🌫️';
+                const length=stripDaylightHours(date);
+                if(Number.isFinite(sun)&&sun>=0&&Number.isFinite(length)&&length>0)
+                  return sun<=length*.2?'☁️':sun<length*.4?'🌥️':sun<length*.6?'⛅':sun<length*.8?'🌤️':'☀️';
+                if(/vrij zonnig/.test(t))return '🌤️';
+                if(/zonnig|veel zon/.test(t))return '☀️';
+                if(/veel bewolking|weinig zon|af en toe zon/.test(t))return '🌥️';
+                if(/zon/.test(t))return '⛅';
                 return '☁️';
               };
               const header=document.createElement('section');header.id='ricoExportRandstadFiveStrip';
@@ -1446,10 +1797,10 @@ async def make_images() -> None:
               const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px';
               const data=[];
               for(const row of rows){
-                const date=row.dataset.date,max=number(row,'max'),min=number(row,'min'),rain=number(row,'rain');
+                const date=row.dataset.date,max=number(row,'max'),min=number(row,'min'),rain=number(row,'rain'),sun=number(row,'sun');
                 if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||![max,min].every(Number.isFinite))throw Error('Onvolledige dagwaarde in Randstad-strook');
                 const dayName=new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',timeZone:'UTC'}).format(new Date(date+'T12:00:00Z')).replace('.','');
-                const ico=symbol(row.dataset.type,rain);
+                const ico=symbol(row.dataset.type,rain,sun,date);
                 const item=document.createElement('div');
                 item.style.cssText='box-sizing:border-box;text-align:center;min-width:0;padding:9px 1px 8px;border:1px solid #d6e7f3;border-radius:10px;background:#fff';
                 const dateEl=document.createElement('div');dateEl.textContent=dayName;dateEl.style.cssText='font-size:11px;font-weight:800;color:#4f6b7f;white-space:nowrap';
@@ -1468,6 +1819,102 @@ async def make_images() -> None:
               return {days:data,created:true};
             }""")
             print('Randstad-vijfdaagse strook:', len(strip_info['days']),'dagen uit gevalideerde dagscan',flush=True)
+
+            # Compacte aandachtspunten uit dezelfde ensemblegegevens. De native
+            # dagkaartjes en datasets blijven de deterministische dagmix tonen.
+            highlights_info = await forecast.evaluate(r"""(root,pack)=>{
+              const rows=[...root.querySelectorAll('.rico5DayRow')].slice(0,7);
+              const strip=root.querySelector('#ricoExportRandstadFiveStrip');
+              if(rows.length!==7||!strip?.parentNode)throw Error('Zevendaagse of overzichtsstrook ontbreekt voor aandachtspunten');
+              const finite=v=>typeof v==='number'&&Number.isFinite(v);
+              const probability=v=>finite(v)&&v>=0&&v<=100?v:null;
+              const median=(values,nonnegative=false)=>Array.isArray(values)&&values.length===3&&
+                values.every(finite)&&values[0]<=values[1]&&values[1]<=values[2]&&
+                (!nonnegative||values[0]>=0)?values[1]:null;
+              const byDate=new Map((Array.isArray(pack?.daily)?pack.daily:[])
+                .filter(d=>d&&typeof d.date==='string').map(d=>[d.date,d]));
+              const days=rows.map(row=>{
+                const date=row.dataset.date,day=byDate.get(date);
+                return {date,tx:median(day?.tx),rain:median(day?.rain,true),
+                  sun80:probability(day?.sun80),drySunny:probability(day?.drySunny)};
+              });
+              const short=date=>new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',timeZone:'UTC'})
+                .format(new Date(date+'T12:00:00Z')).replace('.','');
+              const percent=value=>value>0&&value<1?'<1%':value>99&&value<100?'>99%':Math.round(value)+'%';
+              const mm=value=>value>0&&value<1?'<1 mm':Math.round(value)+' mm';
+              const tiedDates=(list,key)=>{
+                const peak=Math.max(...list.map(d=>d[key]));
+                const dates=list.filter(d=>d[key]===peak).map(d=>d.date);
+                const text=dates.slice(0,2).map(short).join(' / ')+(dates.length>2?' en '+(dates.length-2)+' andere dagen':'');
+                return {value:peak,dates,text};
+              };
+              const sunny=days.filter(d=>finite(d.sun80));
+              const sunPeak=sunny.length?tiedDates(sunny,'sun80'):null;
+              const sunHighlight={kind:'sun',title:'Grootste zonkans',available:!!sunPeak,
+                dates:sunPeak?.dates||[],value:sunPeak?.value??null,
+                text:sunPeak?(sunPeak.value>0?sunPeak.text+' · '+percent(sunPeak.value)+' kans op ≥80% zon':
+                  'Voor de beschikbare dagen is de kans op ≥80% zon 0%.'):'Zonkans niet beschikbaar.'};
+              const rainy=days.filter(d=>finite(d.rain));
+              const rainPeak=rainy.length?tiedDates(rainy,'rain'):null;
+              const rainHighlight={kind:'rain',title:rainPeak&&rainPeak.value>0?'Natste dag (mediaan)':'Neerslagmediaan',available:!!rainPeak,
+                dates:rainPeak&&rainPeak.value>0?rainPeak.dates:[],value:rainPeak?.value??null,
+                text:rainPeak?(rainPeak.value>0?rainPeak.text+' · '+mm(rainPeak.value)+' volgens de ensemblemediaan':
+                  'Alle beschikbare dagmedianen zijn 0 mm; een mediaan van 0 mm sluit regen niet uit.'):'Neerslagmedianen niet beschikbaar.'};
+              const tempChanges=[],rainChanges=[];let validPairs=0;
+              for(let i=1;i<days.length;i++){
+                const a=days[i-1],b=days[i];
+                if(Date.parse(b.date+'T12:00:00Z')-Date.parse(a.date+'T12:00:00Z')!==86400000)continue;
+                const hasTemp=finite(a.tx)&&finite(b.tx),hasRain=finite(a.rain)&&finite(b.rain);
+                if(hasTemp||hasRain)validPairs++;
+                if(hasTemp&&Math.abs(b.tx-a.tx)>=2)
+                  tempChanges.push({a,b,size:Math.abs(b.tx-a.tx)});
+                if(hasRain){
+                  const size=Math.abs(b.rain-a.rain);
+                  const dryWet=a.rain<.3&&b.rain>=1.5||b.rain<.3&&a.rain>=1.5;
+                  if(size>=3||dryWet)rainChanges.push({a,b,size});
+                }
+              }
+              tempChanges.sort((a,b)=>b.size-a.size);rainChanges.sort((a,b)=>b.size-a.size);
+              const change=tempChanges[0]||rainChanges[0]||null;
+              const changeType=tempChanges.length?'temperature':rainChanges.length?'rain':null;
+              const changeHighlight={kind:'change',title:'Belangrijkste omslag',available:!!change||validPairs>0,
+                dates:change?[change.a.date,change.b.date]:[],value:change?.size??null,type:changeType,
+                text:change?(changeType==='temperature'?
+                  short(change.a.date)+' '+Math.round(change.a.tx)+'° → '+short(change.b.date)+' '+Math.round(change.b.tx)+'° · maxima volgens de ensemblemediaan':
+                  short(change.a.date)+' '+mm(change.a.rain)+' → '+short(change.b.date)+' '+mm(change.b.rain)+' · neerslag volgens de ensemblemediaan'):
+                  validPairs?'Geen duidelijke omslag in de beschikbare dagmedianen.':'Omslag niet te beoordelen: onvoldoende opeenvolgende ensemblemedianen.'};
+              const highlights=[sunHighlight,rainHighlight,changeHighlight];
+              root.querySelector('#ricoExportHighlights')?.remove();
+              const section=document.createElement('section');section.id='ricoExportHighlights';
+              section.style.cssText='box-sizing:border-box;margin:9px 8px 12px;padding:12px;border:1px solid #c6ddeb;border-radius:12px;background:#f7fbfe;color:#214d6b;font:13px/1.4 Arial,sans-serif';
+              const title=document.createElement('div');title.textContent='Randstad · aandachtspunten voor 7 dagen';
+              title.style.cssText='font-size:15px;font-weight:850;margin:0 0 8px;color:#0b5277';section.appendChild(title);
+              for(const highlight of highlights){
+                const item=document.createElement('div');item.dataset.highlightKind=highlight.kind;
+                item.style.cssText='display:grid;grid-template-columns:133px minmax(0,1fr);gap:9px;padding:8px 9px;margin:5px 0;border-radius:8px;background:'+(highlight.kind==='sun'?'#fff5d8':'#eaf3fa');
+                const label=document.createElement('strong');label.textContent=highlight.title;label.style.cssText='font-size:12px;line-height:1.4';
+                const text=document.createElement('span');text.textContent=highlight.text;text.style.cssText='font-size:12px;line-height:1.4;overflow-wrap:break-word';
+                item.append(label,text);section.appendChild(item);
+              }
+              const source=document.createElement('div');
+              source.textContent='Aandachtspunten: ensemblekansen en -medianen. De dagkaartjes volgen de dagelijkse modelmix.';
+              source.style.cssText='font-size:10px;color:#5a7487;margin:8px 2px 3px';section.appendChild(source);
+              const criteria=document.createElement('div');
+              criteria.textContent='Droog en vrij zonnig: <0,3 mm én ≥60% van de daglichtduur zon; gemiddelde lokale modelkans in de Randstad.';
+              criteria.style.cssText='font-size:10px;color:#75613e;margin:3px 2px 0';section.appendChild(criteria);
+              strip.parentNode.insertBefore(section,strip);
+              root.querySelectorAll('.ricoExportDrySunny').forEach(node=>node.remove());
+              const badges=rows.map((row,i)=>{
+                const chance=days[i].drySunny;
+                const label=document.createElement('small');label.className='ricoExportDrySunny';
+                label.textContent='Droog en vrij zonnig: '+(chance===null?'kans niet beschikbaar':percent(chance)+' kans');
+                label.style.cssText='display:block;width:fit-content;max-width:100%;box-sizing:border-box;margin-top:5px;padding:3px 6px;border-radius:6px;background:#fff2cf;color:#765517;font-size:11px;font-weight:700;line-height:1.35';
+                (row.querySelector('.rico5DayDescription')||row).appendChild(label);
+                return {date:days[i].date,chance,text:label.textContent};
+              });
+              return {dates:days.map(d=>d.date),highlights,badges,created:true};
+            }""",{'daily':plume_info.get('daily',[])})
+            print('Randstad-aandachtspunten en droog/zonkansen:',json.dumps(highlights_info,ensure_ascii=False),flush=True)
 
             # PNG-captures volgen na de nationale kaart en het terugbrengen tot zeven dagregels.
             # V101.0: publiceer ook de volledige Randstad 10-daagse uit DEZELFDE
@@ -1528,18 +1975,27 @@ async def make_images() -> None:
                   const region=(pts,fn)=>pts.filter(fn);
                   const range=a=>{const b=a.filter(finite);return b.length?`${Math.round(Math.min(...b))}–${Math.round(Math.max(...b))}°`:'—';};
                   const daylight=date=>{
-                    const d=new Date(date+'T12:00:00Z');const start=new Date(Date.UTC(d.getUTCFullYear(),0,0));
-                    const n=(d-start)/86400000;const dec=23.44*Math.PI/180*Math.sin(2*Math.PI*(n-81)/365);
+                    const noon=new Date(date+'T12:00:00Z');
+                    if(!Number.isFinite(noon.getTime()))return null;
+                    const year=noon.getUTCFullYear(),day=Math.floor((noon.getTime()-Date.UTC(year,0,1))/86400000)+1;
+                    const leap=year%4===0&&(year%100!==0||year%400===0),g=2*Math.PI*(day-1)/(leap?366:365);
+                    const dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)
+                      +.000907*Math.sin(2*g)-.002697*Math.cos(3*g)+.00148*Math.sin(3*g);
                     const lat=52.1*Math.PI/180;
-                    const h=Math.acos(Math.max(-1,Math.min(1,-Math.tan(lat)*Math.tan(dec))));
-                    return h*24/Math.PI;
+                    const cosine=(Math.cos(90.833*Math.PI/180)-Math.sin(lat)*Math.sin(dec))/(Math.cos(lat)*Math.cos(dec));
+                    return cosine>=1?0:cosine<=-1?24:24*Math.acos(cosine)/Math.PI;
+                  };
+                  const sunLevel=(sun,date)=>{
+                    const length=daylight(date);
+                    if(!finite(sun)||sun<0||!finite(length)||length<=0)return null;
+                    return sun<=length*.2?0:sun<length*.4?1:sun<length*.6?2:sun<length*.8?3:4;
                   };
                   const weather=(rain,sun,date)=>{
                     if(finite(rain)&&rain>=8)return 'Regenachtig';
                     if(finite(rain)&&rain>=1)return 'Buien of regen';
-                    if(!finite(sun))return finite(rain)?'Overwegend droog':'Weerbeeld beperkt';
-                    const frac=sun/Math.max(1,daylight(date));
-                    return frac>=.8?'Zonnig':frac>=.6?'Vrij zonnig':frac>=.4?'Zon en wolken':frac>.2?'Veel bewolking':'Geheel bewolkt';
+                    const level=sunLevel(sun,date);
+                    return level===null?(finite(rain)?'Overwegend droog':'Weerbeeld beperkt'):
+                      ['Geheel bewolkt','Veel bewolking','Zon en wolken','Vrij zonnig','Zonnig'][level];
                   };
                   // Per scanpunt opnieuw de gewogen DAG-modelmediaan bepalen.
                   // De modelgewichten volgen de centrale Ricoweer-dagmix; individuele
@@ -1619,18 +2075,19 @@ async def make_images() -> None:
                     const frostText=hasModerateFrost?'met lokaal matige vorst':hasFrost?'met lichte vorst':'zonder vorstsignaal';
                     const coastBreezy=finite(cWind)&&finite(iWind)&&cWind-iWind>=8;
                     const regionalShowers=localWet>=Math.max(2,Math.ceil(pts.length*.18));
-                    const cloudy=finite(sun)&&sun/Math.max(1,daylight(d.date))<=.2;
+                    const skyLevel=sunLevel(sun,d.date),cloudy=skyLevel===0;
                     let forecast;
                     if(finite(rain)&&rain>=8)forecast='Veel bewolking en perioden met regen.';
                     else if(regionalShowers||finite(rain)&&rain>=1)
-                      forecast=finite(sun)&&sun/Math.max(1,daylight(d.date))>=.4
+                      forecast=skyLevel!==null&&skyLevel>=2
                         ?'Zon en wolken, regionaal een bui.':'Wolkenvelden met kans op buien.';
-                    else if(cloudy)forecast=hasFrost?'Overwegend grijs; in de nacht kans op vorst.':'Veel bewolking, maar overwegend droog.';
-                    else if(finite(sun)&&sun/Math.max(1,daylight(d.date))>=.8)
+                    else if(cloudy)forecast=hasFrost?'Geheel bewolkt; in de nacht kans op vorst.':'Geheel bewolkt, maar overwegend droog.';
+                    else if(skyLevel===4)
                       forecast=hasFrost?'Zonnig en droog; in de nacht lichte vorst.':'Veel zon en overwegend droog.';
-                    else if(finite(sun)&&sun/Math.max(1,daylight(d.date))>=.6)
+                    else if(skyLevel===3)
                       forecast=coastBreezy?'Vrij zonnig en droog; aan zee meer wind.':'Vrij zonnig met overwegend droog weer.';
-                    else if(finite(sun))forecast=hasFrost?'Af en toe zon; in de nacht lichte vorst.':'Wolken en zon, op veel plaatsen droog.';
+                    else if(skyLevel===2)forecast=hasFrost?'Een mix van zon en wolken; in de nacht lichte vorst.':'Een mix van zon en wolken, op veel plaatsen droog.';
+                    else if(skyLevel===1)forecast=hasFrost?'Veel bewolking en af en toe zon; in de nacht lichte vorst.':'Veel bewolking, af en toe zon en overwegend droog.';
                     else forecast=finite(rain)?'Overwegend droog; bewolkingsbeeld onzeker.':'Weerbeeld beperkt door ontbrekende modelgegevens.';
                     // Bij kans op matige vorst de kwalificatie in zonnige dagen bijstellen.
                     if(hasModerateFrost&&forecast.includes('lichte vorst'))forecast=forecast.replace('lichte vorst','lokaal matige vorst');
@@ -1665,7 +2122,7 @@ async def make_images() -> None:
                     const inlandMax=inland.length?median(inland.map(z=>z.max)):null;
                     const frost=minReg.length?Math.min(...minReg.map(z=>z.min)):null;
                     const ice=regs.some(z=>z.max<0); // TX < 0: echte ijsdagdefinitie
-                    const pct=sunPct(d);
+                    const pct=sunPct(d),skyLevel=sunLevel(d.sun,d.date);
                     const rising=prev&&finite(prev.max)&&finite(d.max)?d.max-prev.max:null;
                     const wetter=prev&&finite(prev.rain)&&finite(d.rain)&&prev.rain<1&&d.rain>=1.5;
                     const regionContrast=finite(maxVal)&&finite(minVal)&&maxVal-minVal>=3;
@@ -1689,25 +2146,35 @@ async def make_images() -> None:
                     } else if(finite(rising)&&rising<=-3){
                       tag='Kouder';sentence=`Duidelijk kouder dan gisteren (${r(rising)}°), `+(dry(d)?'meestal droog.':'met kans op neerslag.');
                     } else if(ice&&dry(d)){
-                      tag='Kans op ijsdag';sentence='Regionaal een maximum onder nul mogelijk; '+(pct!==null&&pct>=60?'flink wat zon.':'overwegend droog.');
+                      tag='Kans op ijsdag';sentence='Regionaal een maximum onder nul mogelijk; '+(skyLevel!==null&&skyLevel>=3?'flink wat zon.':'overwegend droog.');
                     } else if(finite(frost)&&frost<=-5&&dry(d)){
                       tag='Koude nacht';sentence='In de nacht plaatselijk matige vorst; overdag '+tempBand(d)+'.';
-                    } else if(pct!==null&&pct>=80&&dry(d)){
+                    } else if(skyLevel===4&&dry(d)){
                       tag='Veel zon';sentence='Zonnig en droog'+(finite(frost)&&frost<0?'; in de nacht lichte vorst.':'.');
-                    } else if(pct!==null&&pct>=60&&dry(d)){
+                    } else if(skyLevel===3&&dry(d)){
                       tag='Vrij zonnig';sentence='Flinke zonnige perioden en overwegend droog.';
-                    } else if(pct!==null&&pct<=20&&dry(d)){
-                      tag='Grijs';sentence='Veel bewolking en overwegend droog.';
+                    } else if(skyLevel===2&&dry(d)){
+                      tag='Zon en wolken';sentence='Een mix van zon en wolken en overwegend droog.';
+                    } else if(skyLevel===1&&dry(d)){
+                      tag='Veel bewolking';sentence='Veel bewolking, af en toe zon en overwegend droog.';
+                    } else if(skyLevel===0&&dry(d)){
+                      tag='Grijs';sentence='Geheel bewolkt en overwegend droog.';
                     } else if(dry(d)){
-                      tag='Droog';sentence='Zon en wolken, op veel plaatsen droog.';
+                      tag='Droog';sentence='Overwegend droog; het bewolkingsbeeld is onzeker.';
                     } else if(finite(d.rain)&&d.rain>=1){
                       tag='Buiig';sentence='Wolkenvelden met kans op regen of buien.';
                     } else {
                       tag='Weerbeeld';sentence=clean(d.forecast);
                     }
                     // Geen repetitieve labels als omstandigheden weinig veranderen.
-                    if(i&&data[i-1].tag===tag&&['Veel zon','Vrij zonnig','Grijs','Droog'].includes(tag)){
-                      tag='';sentence=tag===''&&dry(d)?(pct!==null&&pct>=60?'Opnieuw veel zon en droog.':'Ook vandaag overwegend droog met wolkenvelden.') : sentence;
+                    if(i&&data[i-1].tag===tag&&['Veel zon','Vrij zonnig','Zon en wolken','Veel bewolking','Grijs','Droog'].includes(tag)){
+                      tag='';
+                      if(dry(d))sentence=skyLevel===4?'Opnieuw veel zon en droog.':
+                        skyLevel===3?'Opnieuw vrij zonnig en overwegend droog.':
+                        skyLevel===2?'Ook vandaag een mix van zon en wolken en overwegend droog.':
+                        skyLevel===1?'Opnieuw veel bewolking, af en toe zon en overwegend droog.':
+                        skyLevel===0?'Ook vandaag geheel bewolkt en overwegend droog.':
+                        'Ook vandaag overwegend droog; het bewolkingsbeeld blijft onzeker.';
                     }
                     d.tag=tag;d.forecast=clean(sentence);d.sunPercent=pct;
                   }
@@ -1861,6 +2328,24 @@ async def make_images() -> None:
                 await forecast.evaluate("""root=>{[...root.querySelectorAll('.rico5DayRow')].slice(7).forEach(n=>n.remove());const plume=root.querySelector('#ricoExportRandstadPlumes');const ec46=root.querySelector('#ricoExportEC46');if(plume)root.appendChild(plume);if(ec46)root.appendChild(ec46)}""")
             if await forecast.locator('.rico5DayRow').count()!=7:
                 raise RuntimeError('Randstad-opmaak bevat niet zeven dagregels')
+            forecast_snapshot = plume_info.get('snapshot') if isinstance(plume_info, dict) else None
+            forecast_comparison = compare_forecast_snapshots(previous_forecast, forecast_snapshot)
+            forecast_change_status = await forecast.evaluate(r"""(root,{comparison})=>{
+              root.querySelector('#ricoExportForecastChanges')?.remove();
+              const section=document.createElement('section');section.id='ricoExportForecastChanges';
+              section.style.cssText='box-sizing:border-box;margin:12px 8px;padding:13px 15px;background:#edf7fd;border:1px solid #c6ddec;border-radius:13px;color:#173b56;font:17px/1.45 system-ui,Arial,sans-serif';
+              const heading=document.createElement('h3');heading.textContent=comparison.title;
+              heading.style.cssText='margin:0 0 7px;font-size:20px;line-height:1.3';section.appendChild(heading);
+              for(const change of comparison.changes.slice(0,3)){
+                const line=document.createElement('p');line.textContent=change.text;
+                line.style.cssText='margin:5px 0;font-weight:650';section.appendChild(line);
+              }
+              const note=document.createElement('p');note.textContent=comparison.note;
+              note.style.cssText='margin:7px 0 0;color:#456478;font-size:15px';section.appendChild(note);
+              root.appendChild(section);
+              return {status:comparison.status,items:Math.min(3,comparison.changes.length),compared:comparison.compared,coverageChanged:comparison.coverageChanged};
+            }""", {'comparison': forecast_comparison})
+            print('Vergelijking met vorige publicatie:', json.dumps(forecast_change_status, ensure_ascii=False), flush=True)
             layout_status=await forecast.evaluate("""root=>{
               const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
               if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 7 dagen');
@@ -1879,6 +2364,7 @@ async def make_images() -> None:
             (OUT/'randstad-10dagen-compact.png').write_bytes(compact_file.read_bytes())
             (OUT/'randstad-10dagen.png').write_bytes(compact_file.read_bytes())
             print('WordPress-PNG gecontroleerd:',json.dumps(layout_status,ensure_ascii=False),flush=True)
+            write_forecast_snapshot(forecast_snapshot, OUT / 'forecast-snapshot.json', previous=previous_forecast)
             # Een simpele startpagina is vereist voor GitHub Pages. Deze bevat
             # uitsluitend de twee publiek getoonde afbeeldingen, geen link
             # naar de Ricoweer-app, broncode, caches of model-API's.
