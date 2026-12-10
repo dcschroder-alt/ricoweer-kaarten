@@ -592,96 +592,6 @@ async def make_images() -> None:
             forecast_size=await forecast.evaluate('el=>({w:Math.round(el.getBoundingClientRect().width),h:Math.round(el.getBoundingClientRect().height)})')
             if forecast_size['w']<400 or forecast_size['h']<250:
                 raise RuntimeError('Randstad overzicht te klein; publicatie gestopt: '+str(forecast_size))
-            # WordPress: zelfstandig Randstad-weerbericht BOVEN de tien dagregels.
-            # De tekst wordt uitsluitend uit de reeds gecontroleerde regionale
-            # dagrijen samengesteld: geen nieuwe API-calls of uurlijkse maxima.
-            # V10.4: periodeanalyse met gevalideerde omslagmomenten en natuurlijkere tekst.
-            narrative = await forecast.evaluate(r"""el => {
-  const nodes=[...el.querySelectorAll('.rico5DayRow')].slice(0,7);
-  if(nodes.length!==7)throw Error('Zeven Randstaddagen ontbreken');
-  const rows=nodes.map(node=>{
-    const v=k=>node.dataset[k], n=k=>v(k)==null||v(k)===''?null:Number(v(k));
-    return {date:v('date'),type:String(v('type')||'').toLowerCase(),max:n('max'),min:n('min'),rain:n('rain'),sun:n('sun')};
-  });
-  if(rows.some(r=>!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(r.date)||!Number.isFinite(r.max)))throw Error('Ongeldige Randstaddag in weertekst');
-  const day=r=>new Intl.DateTimeFormat('nl-NL',{weekday:'long',timeZone:'UTC'}).format(new Date(r.date+'T12:00:00Z'));
-  const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
-  const max=r=>Math.round(r.max), mm=r=>Math.round(r.rain||0);
-  const wet=r=>Number.isFinite(r.rain)?r.rain>=3:/regenachtig|regen/.test(r.type);
-  const showers=r=>Number.isFinite(r.rain)?r.rain>=.5:/bui/.test(r.type);
-  // Same NOAA day length as the sunshine plumes, using daily values only.
-  const daylightHours=date=>{
-    const noon=new Date(date+'T12:00:00Z');
-    if(!Number.isFinite(noon.getTime()))return null;
-    const year=noon.getUTCFullYear(),day=Math.floor((noon.getTime()-Date.UTC(year,0,1))/86400000)+1;
-    const leap=year%4===0&&(year%100!==0||year%400===0),g=2*Math.PI*(day-1)/(leap?366:365);
-    const dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)
-      +.000907*Math.sin(2*g)-.002697*Math.cos(3*g)+.00148*Math.sin(3*g);
-    const lat=52.1*Math.PI/180;
-    const cosine=(Math.cos(90.833*Math.PI/180)-Math.sin(lat)*Math.sin(dec))/(Math.cos(lat)*Math.cos(dec));
-    return cosine>=1?0:cosine<=-1?24:24*Math.acos(cosine)/Math.PI;
-  };
-  const sunLevel=r=>{
-    const length=daylightHours(r.date);
-    if(Number.isFinite(r.sun)&&r.sun>=0&&Number.isFinite(length)&&length>0)
-      return r.sun<=length*.2?0:r.sun<length*.4?1:r.sun<length*.6?2:r.sun<length*.8?3:4;
-    if(/vrij zonnig/.test(r.type))return 3;
-    if(/zonnig|veel zon/.test(r.type))return 4;
-    if(/zon en wolken|wolken en zon/.test(r.type))return 2;
-    if(/veel bewolking|weinig zon|af en toe zon/.test(r.type))return 1;
-    if(/geheel bewolkt|grijs/.test(r.type))return 0;
-    return null;
-  };
-  const sunny=r=>{const level=sunLevel(r);return level!==null&&level>=2};
-  const cloud=r=>/bewolk|grijs/.test(r.type);
-  const description=r=>{
-    if(wet(r))return 'regenachtig';
-    if(showers(r))return 'kans op buien';
-    const level=sunLevel(r);
-    return level===null?(cloud(r)?'overwegend bewolkt':'overwegend droog'):
-      ['geheel bewolkt','bewolkt met af en toe zon','een mix van zon en wolken','vrij zonnig','zonnig'][level];
-  };
-  const dateNL=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const first=rows[0],second=rows[1],later=rows.slice(2);
-  const a=cap(day(first)),b=day(second);
-  const firstLine=`${a} is het ${description(first)} en wordt het maximaal ${max(first)} graden. ${cap(b)} is het ${description(second)} bij ongeveer ${max(second)} graden.`;
-  const heavy=rows.map((r,i)=>({r,i})).filter(x=>wet(x.r));
-  const firstWet=heavy.find(x=>x.i>=2), lastWet=heavy.filter(x=>x.i>=2).at(-1);
-  const rainLine=firstWet?(`Vanaf ${day(firstWet.r)} wordt het ${description(firstWet.r)}.`+
-    (firstWet.r.rain>=5?` Er kan dan circa ${mm(firstWet.r)} mm regen vallen.`:'')+
-    (lastWet&&lastWet.i>firstWet.i?` Ook ${day(lastWet.r)} wijzen de dagmodellen op regen.`:'')):
-    (later.filter(showers).length>=2?'Verderop zijn er enkele dagen met kans op buien.':
-     later.filter(sunny).length>=2?'Ook daarna is er geregeld ruimte voor de zon.':'Ook daarna overheersen de droge momenten, afgewisseld met bewolking.');
-  const earlyTemp=(max(first)+max(second))/2;
-  const endTemp=(max(rows[5])+max(rows[6]))/2;
-  const trend=endTemp-earlyTemp>=2?'De temperatuur loopt in de loop van de week op.':
-    endTemp-earlyTemp<=-2?'Later in de week wordt het duidelijk kouder.':'De temperatuur verandert in de loop van de week niet sterk.';
-  const last=rows.slice(4), futureFrost=rows.slice(1).filter(r=>r.date>dateNL&&Number.isFinite(r.min)&&r.min<0);
-  const frost=futureFrost.length>=2?' In enkele nachten verder vooruit wijzen de dagmodellen op lichte vorst; dit blijft onzeker.':
-    futureFrost.length===1?' In een latere nacht is plaatselijk lichte vorst mogelijk, maar dat is nog onzeker.':'';
-  const lastMax=last.map(max);const low=Math.min(...lastMax),high=Math.max(...lastMax);
-  const range=low===high?`${low} graden`:`${low} tot ${high} graden`;
-  const laterLine=`${trend} In de laatste drie dagen liggen de maxima tussen ${low} en ${high} graden.`.replace(`tussen ${low} en ${high} graden`,range===`${low} graden`?`rond ${low} graden`:`tussen ${low} en ${high} graden`)+frost+' De verwachting voor deze termijn is nog onzeker.';
-  const texts=[firstLine,rainLine,laterLine];
-  if(texts.some(x=>/undefined|NaN|null|op tussen|\.\./i.test(x)))throw Error('Tekstcontrole mislukt');
-  const words=texts.join(' ').trim().split(/\s+/).length;
-  if(words<30||words>145)throw Error('Tekstlengte onjuist '+words);
-  const head=heavy.some(x=>x.i>=2)?(wet(first)||wet(second)?'Randstad: perioden met regen':'Randstad: eerst droger, later regenachtig'):
-    endTemp-earlyTemp<=-2?'Randstad: later kouder, met toenemende onzekerheid':
-    endTemp-earlyTemp>=2?'Randstad: later zachter, verwachting blijft onzeker':'Randstad: het weer van de komende zeven dagen';
-  el.querySelector('#ricoExportRandstadNarrative')?.remove();
-  const box=document.createElement('section');box.id='ricoExportRandstadNarrative';
-  box.style.cssText='box-sizing:border-box;margin:9px 8px 12px;padding:14px 15px;background:#e6f2fa;border:1px solid #bfdbe9;border-radius:12px;color:#17445f;font:15px/1.52 Arial,sans-serif;overflow-wrap:break-word;';
-  const title=document.createElement('div');title.textContent=head;title.style.cssText='font-size:19px;line-height:1.25;font-weight:800;margin-bottom:9px;color:#07527a';box.appendChild(title);
-  const scanMs=Number(el.dataset.scanSavedAt);
-  if(Number.isFinite(scanMs)&&scanMs>0){const meta=document.createElement('div');
-    meta.textContent='Dagverwachting: modelscan '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(scanMs))+' · pluimen hebben een eigen ophaaltijd';
-    meta.style.cssText='font-size:11px;color:#416981;margin:-2px 0 10px';box.appendChild(meta);}
-  for(const sentence of texts){const para=document.createElement('p');para.textContent=sentence;para.style.cssText='margin:0 0 9px';box.appendChild(para);}
-  box.lastElementChild.style.marginBottom='0';
-  nodes[0].parentNode.insertBefore(box,nodes[0]);
-  return {text:texts.join(' '),words,days:rows.length};
-}""")
             # EC46: verse GitHub-browser heeft meestal geen localStorage-cache.
             # Gebruik de bestaande Ricoweer-functie; die hergebruikt cache indien aanwezig.
             ec46 = await widget_page.evaluate(r"""async () => {
@@ -727,6 +637,119 @@ async def make_images() -> None:
               }catch(e){result.error=String(e?.message||e)}
               return result;
             }""")
+            # De echte apptekstbuilder wordt synchroon gevoed met dezelfde zeven
+            # Randstaddagen als de kaartjes. De bestaande EC46-klimaatstap staat
+            # hierboven; de apptekst gebruikt haar beschikbare klimaatcontext
+            # en vraagt geen extra weerdata op.
+            narrative = await forecast.evaluate(r"""(el,{cacheKey,maxAge}) => {
+  const required=[
+    ['buildMultiDayWeatherText',typeof buildMultiDayWeatherText],
+    ['ricoRandstadSharedRows',typeof ricoRandstadSharedRows],
+    ['nsRainScope',typeof nsRainScope],
+    ['forecastHorizon',typeof forecastHorizon],
+    ['forecastStartDate',typeof forecastStartDate],
+    ['contextDay',typeof contextDay],
+    ['strictMistSignal',typeof strictMistSignal]
+  ];
+  const missing=required.filter(([,type])=>type!=='function').map(([name])=>name);
+  if(missing.length)throw Error('Apptekstfunctie ontbreekt: '+missing.join(', '));
+  if(typeof lastRows==='undefined'||!Array.isArray(lastRows))throw Error('Apptekstcontext lastRows ontbreekt');
+  const latitude=document.getElementById('lat');
+  if(!latitude||!('value' in latitude))throw Error('Apptekstcontext voor regiobreedte ontbreekt');
+  const nodes=[...el.querySelectorAll('.rico5DayRow')].slice(0,7);
+  if(nodes.length!==7)throw Error('Zeven Randstaddagen ontbreken voor de apptekst');
+  const dates=nodes.map(node=>node.dataset.date);
+  const start=Date.parse(dates[0]+'T12:00:00Z');
+  if(!Number.isFinite(start)||dates.some((date,i)=>!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+    new Date(start+i*86400000).toISOString().slice(0,10)!==date))
+    throw Error('Apptekst vereist zeven opeenvolgende Randstaddatums');
+  let pack;try{pack=JSON.parse(localStorage.getItem(cacheKey)||'null')}catch(_){throw Error('Randstad-scan voor apptekst is onleesbaar')}
+  const scanMs=Number(el.dataset.scanSavedAt),age=Date.now()-Number(pack?.savedAt);
+  if(!pack||!Array.isArray(pack.days)||!Number.isFinite(scanMs)||scanMs<=0||
+    pack.savedAt!==scanMs||!Number.isFinite(age)||age<0||age>maxAge)
+    throw Error('Apptekst en dagkaartjes hebben geen gelijke actuele modelscan');
+  const shared=ricoRandstadSharedRows(dates[0],7);
+  if(!Array.isArray(shared)||shared.length!==7||shared.some((row,i)=>row?.date!==dates[i]))
+    throw Error('Gedeelde Randstaddagen wijken af van de apptekstperiode');
+  const number=value=>value===null||value===undefined||value===''?null:
+    Number.isFinite(Number(value))?Number(value):null;
+  const equal=(a,b)=>a===null&&b===null||Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-6;
+  const regionNames=['Randstad-kust','Randstad-west','Randstad-oost'];
+  const dailyContext=Object.create(null);
+  const rows=shared.map((sharedRow,i)=>{
+    const node=nodes[i],date=dates[i];
+    if(!Number.isInteger(sharedRow.regions)||sharedRow.regions<2)
+      throw Error('Te weinig Randstadregio\'s voor de apptekst op '+date);
+    for(const key of ['max','min','rain','sun','wind']){
+      const visible=number(node.dataset[key]),regional=number(sharedRow[key]);
+      if(!equal(visible,regional)||(key!=='wind'&&!Number.isFinite(regional)))
+        throw Error('Apptekst en dagkaart verschillen voor '+key+' op '+date);
+    }
+    if(sharedRow.max<sharedRow.min||sharedRow.rain<0||sharedRow.sun<0||sharedRow.sun>24)
+      throw Error('Ongeldige Randstaddag voor apptekst op '+date);
+    const day=pack.days.find(day=>day?.date===date);
+    if(!day)throw Error('Modelscan mist apptekstdatum '+date);
+    const scope=nsRainScope(day,regionNames);
+    const models=(Array.isArray(scope?.models)?scope.models:[]).filter(model=>
+      typeof model?.model==='string'&&model.model.trim()&&Number.isFinite(model.value)&&model.value>=0);
+    if(!models.length||new Set(models.map(model=>model.model)).size!==models.length||
+      !equal(number(scope?.mix),number(sharedRow.rain)))
+      throw Error('Geen herleidbare regionale neerslagmodelmix voor apptekst op '+date);
+    // This field is the share of wet model medians, not an ensemble probability.
+    // A missing model value never becomes a dry vote or a fabricated 0%.
+    const pop=100*models.filter(model=>model.value>=.3).length/models.length;
+    const type=String(node.dataset.type||'').trim().toLowerCase();
+    const direction=Number.isFinite(sharedRow.dir)?sharedRow.dir:null;
+    dailyContext[date]={
+      wind:Number.isFinite(sharedRow.wind)&&direction!==null?sharedRow.wind:null,
+      dir:direction,
+      precip:{kind:type==='rain'?'rain':['showers','sunshowers'].includes(type)?'showers':null},
+      hours:[]
+    };
+    return {...sharedRow,precip:sharedRow.rain,pop,count:models.length};
+  });
+  const previous={rows:lastRows,horizon:forecastHorizon,start:forecastStartDate,
+    context:contextDay,mist:strictMistSignal,latitude:latitude.value};
+  let produced;
+  try{
+    // No await or event dispatch in this adapter: other app tasks cannot observe
+    // the temporary regional context. Every binding is restored, also on errors.
+    lastRows=rows;
+    forecastHorizon=()=>7;
+    forecastStartDate=()=>dates[0];
+    contextDay=(ctx,date)=>ctx===dailyContext?(dailyContext[date]||null):previous.context(ctx,date);
+    strictMistSignal=()=>false; // No regional visibility input; omit Houten-only fog.
+    latitude.value='52.1';
+    produced=buildMultiDayWeatherText(dailyContext);
+  }finally{
+    lastRows=previous.rows;
+    forecastHorizon=previous.horizon;
+    forecastStartDate=previous.start;
+    contextDay=previous.context;
+    strictMistSignal=previous.mist;
+    latitude.value=previous.latitude;
+  }
+  if(typeof produced!=='string'||!produced.trim())throw Error('De app leverde geen Randstadweerbericht');
+  const text=produced.replace(/\r\n/g,'\n').trim();
+  const paragraphs=text.split(/\n[ \t]*\n/).filter(paragraph=>paragraph.trim());
+  const words=text.split(/\s+/).length;
+  if(words<25||words>500||paragraphs.length>7||/\b(?:undefined|NaN|null)\b/.test(text))
+    throw Error('Ongeldige apptekst: '+words+' woorden / '+paragraphs.length+' alinea\'s');
+  el.querySelector('#ricoExportRandstadNarrative')?.remove();
+  const box=document.createElement('section');box.id='ricoExportRandstadNarrative';
+  box.style.cssText='box-sizing:border-box;margin:9px 8px 12px;padding:14px 15px;background:#e6f2fa;border:1px solid #bfdbe9;border-radius:12px;color:#17445f;font:15px/1.52 Arial,sans-serif;overflow-wrap:break-word;';
+  const title=document.createElement('div');title.textContent='Randstad · weerbericht voor 7 dagen';
+  title.style.cssText='font-size:19px;line-height:1.25;font-weight:800;margin-bottom:9px;color:#07527a';box.appendChild(title);
+  const meta=document.createElement('div');
+  meta.textContent='Dagverwachting: modelscan '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(scanMs))+' · pluimen hebben een eigen ophaaltijd';
+  meta.style.cssText='font-size:11px;color:#416981;margin:-2px 0 10px';box.appendChild(meta);
+  for(const paragraph of paragraphs){const para=document.createElement('p');para.textContent=paragraph;
+    para.style.cssText='margin:0 0 9px';box.appendChild(para);}
+  box.lastElementChild.style.marginBottom='0';
+  nodes[0].parentNode.insertBefore(box,nodes[0]);
+  return {text,paragraphs,words,days:rows.length,dates,source:'app-buildMultiDayWeatherText',
+    windSource:'regional-daily',precipSource:'regional-model-support',modelCounts:rows.map(row=>row.count)};
+}""",{'cacheKey':SCAN_KEY,'maxAge':MAX_AGE_MS})
             # Presentatie uitsluitend in de WordPress-export: geen aanpassing aan
             # bronwidget, regionale dagmix of modelvalidatie.
             presentation = await forecast.evaluate(r"""el => {
@@ -1754,7 +1777,7 @@ async def make_images() -> None:
             }""")
             print(f'Overbodig weerkansenblok uit WordPress-PNG verwijderd: {removed_risks}',flush=True)
             print('Randstad-weerbericht:',json.dumps(narrative,ensure_ascii=False),flush=True)
-            if narrative['words'] < 25 or narrative['words'] > 145:
+            if narrative['words'] < 25 or narrative['words'] > 500:
                 raise RuntimeError('Randstad-weerbericht buiten de afgesproken lengte.')
             # Visuele vijfdaagse boven de uitgebreide Randstad-10-daagse.
             # Alleen reeds gevalideerde DAG-waarden; geen API-calls of uurmix.
