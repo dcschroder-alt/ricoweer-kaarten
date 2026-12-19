@@ -1388,10 +1388,18 @@ async def make_images() -> None:
     section.appendChild(card);
   }
   const source=document.createElement('div');
-  source.textContent='Neerslagverwachting: dagelijkse ensemblemediaan P50 (mm) als staven; P20–P80 als aanvullende spreiding voor natste dagen; modelkwantielen per bron, daarna gemiddeld over beschikbare bronnen. Neerslagkans: drempels ≥ 1, 3 en 10 mm/dag, gestapeld zonder dubbeltelling. Modelkansen = aandeel ensembleleden; geen gekalibreerde kans. Randstad-steekproef: kust, west en Utrecht/Flevoland. Ensemble-ophaaltijd is niet de modelruntijd. Ontbrekende waarden tellen niet mee.';
-  source.textContent+=' Zon: volledige lokale dagen; kansen op 40/60/80% van de astronomische daglichtduur per locatie. Zonpluim: P20/P50/P80 per model, daarna gemiddeld. Minstens vijf bruikbare leden per bron en dag; ontbrekende zonuren worden niet nul.';
-  source.style.cssText='font-size:10px;color:#5b7587';section.appendChild(source);
-  const coverage=document.createElement('div'); coverage.style.cssText='font-size:11px'; coverage.textContent='Beschikbaarheid temperatuur per dag: '+dates.map(d=>short(d)+': '+(available.filter(m=>(m.days[d]?.tx||[]).length>=5).map(m=>modelName(m.model)).join(' + ')||'geen')).join(' · '); section.appendChild(coverage);
+  source.style.cssText='background:#fff;border:1px solid #d5e5ee;border-radius:10px;padding:12px;color:#36566b;font-size:12px;line-height:1.5';
+  const heading=document.createElement('div');heading.style.cssText='font-weight:700;font-size:14px;margin-bottom:5px';heading.textContent='Over deze verwachting';source.appendChild(heading);
+  const intro=document.createElement('div');intro.textContent='De pluimen tonen de middelste verwachting en de spreiding. Modelkansen zijn aandelen ensembleleden, geen gekalibreerde kansen. Ontbrekende gegevens tellen niet mee.';source.appendChild(intro);
+  const label=document.createElement('div');label.style.cssText='font-weight:700;margin:10px 0 4px';label.textContent='Beschikbare temperatuurmodellen';source.appendChild(label);
+  const groups=[];
+  for(const d of dates){
+    const names=available.filter(m=>(m.days[d]?.tx||[]).length>=5).map(m=>modelName(m.model)).join(' + ');
+    const last=groups[groups.length-1];if(last&&last.names===names){last.end=d;}else{groups.push({start:d,end:d,names});}
+  }
+  const fmt=d=>new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
+  for(const g of groups){const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;border-top:1px solid #e4edf2;padding:5px 0';const period=document.createElement('span');period.textContent=fmt(g.start)+(g.start===g.end?'':' t/m '+fmt(g.end));const models=document.createElement('span');models.style.fontWeight='600';models.textContent=g.names||'Geen gegevens';row.append(period,models);source.appendChild(row);}
+  const note=document.createElement('div');note.style.cssText='font-size:10px;color:#5b7587;margin-top:6px';note.textContent='P20/P50/P80 per model, daarna gemiddeld. Bronnen tellen even zwaar; dekking verschilt per variabele. Ophaaltijd is geen modelruntijd.';source.appendChild(note);section.appendChild(source);
   variants[horizon]=section.outerHTML;
   if(horizon===15){const risks=root.querySelector('.ricoRiskBox'); if(risks)risks.insertAdjacentElement('afterend',section); else root.appendChild(section);}
   }
@@ -1892,6 +1900,10 @@ async def make_images() -> None:
             (OUT/'randstad-10dagen.png').write_bytes(compact_file.read_bytes())
             # Extra testpublicaties; bestaande bestandsnamen blijven intact.
             assets = {}
+            overview = forecast.locator('#ricoExportRandstadFiveStrip')
+            await overview.evaluate("node => { const footer=node.lastElementChild; if(footer) footer.textContent='Rood: maximum · blauw: minimum'; }")
+            await overview.screenshot(path=str(OUT/'randstad-overzicht.png'),type='png',animations='disabled',timeout=20000)
+            assets['overzicht']='randstad-overzicht.png'
             for key, selector, filename in [
                 ('pluimen', '#ricoExportRandstadPlumes', 'pluimen.png'),
                 ('ec46', '#ricoExportEC46', 'ec46.png'),

@@ -23,9 +23,9 @@ def content(data, manifest):
     updated=f'Bijgewerkt op {days[stamp.weekday()]} {stamp.day} {months[stamp.month-1]} om {stamp:%H:%M} uur.'
     out='<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+''.join('<p>'+e(x)+'</p>' for x in data['text'].splitlines() if x.strip())
     out+=render_extra(manifest,{'days':data.get('previousDays',[])})
-    assets=manifest['assets']; expected={'randstad':'randstad-7dagen.png','nederland':'nederland-3dagen.png','pluimen':'pluimen.png','ec46':'ec46.png'}
+    assets=manifest['assets']; expected={'overzicht':'randstad-overzicht.png','pluimen':'pluimen.png','ec46':'ec46.png'}
     if any(assets.get(k)!=v for k,v in expected.items()): raise ValueError('Kaarten onvolledig')
-    for k,title in [('randstad','Randstad: 10 dagen overzicht en 5 dagen uitgebreid'),('nederland','Nederland: 3 dagen'),('pluimen','Ensemblepluimen: 15 dagen'),('ec46','EC46: zes weken')]:
+    for k,title in [('overzicht','Randstad: 10 dagen in één oogopslag'),('pluimen','Ensemblepluimen: 15 dagen'),('ec46','EC46: zes weken')]:
         if k=='ec46':
             out+=f'<h2>Zonneschijn Randstad</h2><p><a href="{BASE}voorbeeld.html#zonpluim">Bekijk de interactieve zonpluimen en kies 5, 6, 7, 10 of 15 dagen.</a></p>'
         out+=f'<figure class="wp-block-image"><img src="{BASE}{expected[k]}" alt="{title}" style="max-width:100%;height:auto"></figure>'

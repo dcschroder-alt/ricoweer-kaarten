@@ -23,7 +23,7 @@ async def main():
     except Exception: previous=None
     data['previousDays']=(previous or {}).get('days',[])
     fragment+=render_extra(manifest,{'days':data['previousDays']})
-    for key,title in [('randstad','Randstad – 5 dagen'),('nederland','Nederland – 3 dagen'),('pluimen','Ensemblepluimen'),('ec46','EC46')]:
+    for key,title in [('overzicht','Randstad – 10 dagen in één oogopslag'),('pluimen','Ensemblepluimen'),('ec46','EC46')]:
         name=manifest['assets'].get(key)
         if key=='pluimen' and (out/'pluimvarianten.json').exists():
             variants=json.loads((out/'pluimvarianten.json').read_text()); fragment+='<section id="allepluimen"><label>Termijn <select onchange="document.querySelectorAll(\'#allepluimen .termijn\').forEach(el=>el.hidden=el.dataset.n!==this.value);const z=document.getElementById(\'zontermijn\');if(z){z.value=this.value;z.onchange()}">'+''.join(f'<option value="{n}"'+(' selected' if n==15 else '')+f'>{n} dagen</option>' for n in (5,6,7,10,15))+'</select></label>'+''.join(f'<div class="termijn" data-n="{n}"'+(' hidden' if n!='15' else '')+'>'+v+'</div>' for n,v in variants.items())+'</section>'
