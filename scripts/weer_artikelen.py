@@ -41,17 +41,29 @@ def articles(manifest, today):
         if len(g)==2:yield make('weekend','Weekendweer: de verwachting voor '+label(start)+' en '+label(start+timedelta(days=1)),g)
 
 def publish_drafts(request, endpoint, token, manifest):
-    from urllib.parse import urlencode
+    from urllib.parse import quote
+    from urllib.error import HTTPError
     today=datetime.now(ZoneInfo('Europe/Amsterdam')).date()
-    for article in articles(manifest,today):
+    candidates=list(articles(manifest,today))
+    print(f'Artikelgenerator: {len(candidates)} onderwerpen; {len(manifest.get("days", []))} regionale dagen')
+    created=updated=skipped=0
+    for article in candidates:
         slug=article['slug']
-        # Search all statuses explicitly; never overwrite an existing article.
-        found=False
-        for status in ('draft','publish','pending','future','private','trash'):
-            result=request(endpoint+'?'+urlencode({'slug':slug,'status':status,'type':'post','number':10}),token)
-            if not isinstance(result.get('posts'),list):raise ValueError('Onverwacht antwoord bij controle concepten')
-            if result['posts']:found=True;break
-        if found:continue
+        try:
+            existing=request(endpoint+'/slug:'+quote(slug,safe=''),token)
+        except HTTPError as exc:
+            if exc.code!=404: raise
+            existing=None
+        if existing is not None:
+            if existing.get('slug')!=slug or not existing.get('ID'):
+                raise ValueError('Onverwacht antwoord bij slugcontrole')
+            if existing.get('status')!='draft' or existing.get('type')!='post':
+                skipped+=1; print('Bestaand artikel behouden:',slug); continue
+            # Preserve existing drafts, including manual editorial changes.
+            skipped+=1; print('Bestaand concept behouden:',slug); continue
         result=request(endpoint+'/new',token,article)
-        if result.get('status')!='draft' or not result.get('ID'):raise ValueError('Conceptstatus niet bevestigd')
+        if result.get('status')!='draft' or not result.get('ID'):
+            raise ValueError('Conceptstatus niet bevestigd')
+        created+=1
         print('Weerartikel als concept aangemaakt:',slug)
+    print(f'Artikelgenerator klaar: {created} aangemaakt, {updated} bijgewerkt, {skipped} overgeslagen')
