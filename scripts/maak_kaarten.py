@@ -1168,8 +1168,7 @@ async def make_images() -> None:
         for(const [key,dx,color] of [['frost',-10,chart.color],['ice',10,chart.otherColor]]){
           const sorted=samples.map((v,i)=>({value:v[key],i})).filter(o=>Number.isFinite(o.value)&&o.value>=5)
             .sort((a,b)=>b.value-a.value);
-          const peak=sorted[0];
-          if(peak){
+          for(const peak of sorted){
             const yy=Math.max(12,y(peak.value)-5);
             svg.appendChild(make('text',{x:x(peak.i)+dx,y:yy,'text-anchor':'middle',
               'font-size':10,'font-weight':800,fill:color},Math.round(peak.value)+'%'));
@@ -1462,11 +1461,11 @@ async def make_images() -> None:
                 const ico=symbol(row.dataset.type,rain);
                 const item=document.createElement('div');
                 item.style.cssText='box-sizing:border-box;text-align:center;min-width:0;padding:9px 1px 8px;border:1px solid #d6e7f3;border-radius:10px;background:#fff';
-                const dateEl=document.createElement('div');dateEl.textContent=dayName;dateEl.style.cssText='font-size:11px;font-weight:800;color:#4f6b7f;white-space:nowrap';
+                const dateEl=document.createElement('div');dateEl.textContent=dayName; if(date.endsWith('-12-25')||date.endsWith('-12-26')||date.endsWith('-01-01')){dateEl.textContent+=' · '+(date.endsWith('-12-25')?'1e kerst':date.endsWith('-12-26')?'2e kerst':'Nieuwjaar');dateEl.style.whiteSpace='normal';}dateEl.style.cssText='font-size:11px;font-weight:800;color:#4f6b7f;white-space:normal';
                 const icon=document.createElement('div');icon.textContent=ico;icon.style.cssText='font-size:25px;line-height:1.4;margin:2px 0';
                 const hi=document.createElement('div');hi.textContent=`${Math.round(max)}°`;hi.style.cssText='font-size:26px;line-height:1.1;font-weight:900;color:#c33c36';
                 const lo=document.createElement('div');lo.textContent=`${Math.round(min)}°`;lo.style.cssText='font-size:17px;line-height:1.35;font-weight:750;color:#1977b7';
-                const bar=document.createElement('div');bar.style.cssText='height:28px;width:20px;margin:3px auto;border-radius:6px;background:linear-gradient(#f4b442,#008bb9)';const wet=document.createElement('div');wet.textContent=Number.isFinite(rain)?rain.toLocaleString('nl-NL',{maximumFractionDigits:1})+' mm':'—';wet.style.fontSize='10px';item.append(dateEl,icon,hi,bar,lo,wet);grid.appendChild(item);
+                const bar=document.createElement('div');bar.style.cssText=`height:${Math.max(12,Math.min(65,24+max*2))}px;width:20px;margin:3px auto;border-radius:6px;background:linear-gradient(#f4b442,#008bb9)`;const wet=document.createElement('div');wet.textContent=Number.isFinite(rain)?rain.toLocaleString('nl-NL',{maximumFractionDigits:1})+' mm':'—';wet.style.fontSize='10px';item.append(dateEl,icon,hi,bar,lo,wet);grid.appendChild(item);
                 data.push({date,max,min,rain,type:row.dataset.type||'',symbol:ico,day:dayName});
               }
               header.appendChild(grid);
@@ -1841,7 +1840,7 @@ async def make_images() -> None:
                       if(old.length!==10)throw Error('Verwacht tien bron-dagregels vóór verkorting');
                       [...old].slice(5).forEach(node=>node.remove());
                       const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
-                      if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 5 dagen');
+                      if(header)header.textContent=header.textContent.replace('komende 10 dagen','weersverwachting');
                       const national=document.createElement('section');national.id='ricoExportNationalThree';
                       national.style.cssText='box-sizing:border-box;margin:12px 8px;background:#edf7fd;border:1px solid #c6ddec;border-radius:13px;overflow:hidden';
                       national.appendChild(img);
@@ -1873,7 +1872,7 @@ async def make_images() -> None:
                 raise RuntimeError('Randstad-opmaak bevat niet vijf dagregels')
             layout_status=await forecast.evaluate("""root=>{
               const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
-              if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 5 dagen');
+              if(header)header.textContent=header.textContent.replace('komende 10 dagen','weersverwachting');
               const national=root.querySelector('#ricoExportNationalThree');
               const plume=root.querySelector('#ricoExportRandstadPlumes');
               const ec46=root.querySelector('#ricoExportEC46');
