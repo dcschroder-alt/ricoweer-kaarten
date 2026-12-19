@@ -747,6 +747,7 @@ async def make_images() -> None:
             # Optionele, werkelijk regionale ECMWF/GEFS-pluimen. Bronstoring mag
             # de dagverwachting of de succesvolle kaartenexport nooit blokkeren.
             plume_image_url = None
+            extended_days = []
             try:
                 plume_info = await forecast.evaluate(r"""async (root) => {
   const rows = [...root.querySelectorAll('.rico5DayRow')];
@@ -1395,12 +1396,14 @@ async def make_images() -> None:
   if(horizon===15){const risks=root.querySelector('.ricoRiskBox'); if(risks)risks.insertAdjacentElement('afterend',section); else root.appendChild(section);}
   }
   dates=fullDates;
-  return {variants,available:available.map(m=>m.model),plots:charts.map(c=>c.title),dateCount:dates.length,
+  const extendedDays=dates.map(date=>({date,tx:tempStats(date,'tx'),tn:tempStats(date,'tn'),rain:tempStats(date,'rain'),sun:tempStats(date,'sun'),sources:available.filter(m=>(m.days[date]?.tx||[]).length>=5).map(m=>modelName(m.model))}));
+  return {extendedDays,variants,available:available.map(m=>m.model),plots:charts.map(c=>c.title),dateCount:dates.length,
     sunMembers:available.map(m=>({model:m.model,days:Object.fromEntries(sunDates.map(d=>[d,m.days[d]?.sun||[]]))})),sunshineSources:sunModels.map(m=>m.model),sunChanceSources:sunChanceModels.map(m=>m.model),
     fetchedAt:available.length?fetchedAt:null,
     scanAt:Number(root.dataset.scanSavedAt)||null};
 }
 """)
+                extended_days=plume_info.pop('extendedDays',[])
                 variants=plume_info.pop('variants',{})
                 (OUT/'pluimvarianten.json').write_text(json.dumps(variants,ensure_ascii=False),encoding='utf-8')
                 sun_members=plume_info.pop('sunMembers',[])
@@ -1918,7 +1921,7 @@ async def make_images() -> None:
             finally:
                 await forecast.evaluate("""root=>{for(const n of root.querySelectorAll('[data-test-old-display]')){n.style.display=n.dataset.testOldDisplay;delete n.dataset.testOldDisplay}}""")
             publication = {'schema':1,'publishedAt':datetime.now(ZoneInfo('Europe/Amsterdam')).isoformat(),
-                           'days':strip_info['days'],'weather':narrative,'textSource':'bestaande regionale exporttekst', 'assets':assets}
+                           'days':strip_info['days'],'ensembleDays':extended_days,'weather':narrative,'textSource':'bestaande regionale exporttekst', 'assets':assets}
             (OUT/'weerbericht.json').write_text(json.dumps(publication,ensure_ascii=False,indent=2),encoding='utf-8')
             print('WordPress-PNG gecontroleerd:',json.dumps(layout_status,ensure_ascii=False),flush=True)
             # Een simpele startpagina is vereist voor GitHub Pages. Deze bevat

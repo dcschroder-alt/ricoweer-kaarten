@@ -55,6 +55,22 @@ def render_extra(manifest,previous=None):
     weekends={}
     for r in rows:
         if r['d'].weekday()>=5:weekends.setdefault(r['d']-timedelta(days=r['d'].weekday()-5),[]).append(r)
+    extended=[]
+    for r in manifest.get('ensembleDays',[]):
+        try:
+            d=date.fromisoformat(r['date'])
+            if d<=rows[-1]['d'] or not r.get('sources'):continue
+            tx=r['tx']; tn=r['tn']; rain=r['rain']; sun=r['sun']
+            if not all(isinstance(v,(int,float)) and math.isfinite(v) for v in tx+tn+rain+sun):continue
+            extended.append(dict(d=d,tx=tx,tn=tn,rain=rain,sun=sun,sources=r['sources']))
+        except (KeyError,TypeError,ValueError):continue
+    extended.sort(key=lambda r:r['d'])
+    def ensembleline(r):
+        return (f"{dayname(r).capitalize()}: indicatief ongeveer {round(r['tx'][1])} graden overdag "
+                f"(P20–P80: {round(r['tx'][0])} tot {round(r['tx'][2])} graden), "
+                f"minimum rond {round(r['tn'][1])} graden. "
+                f"Neerslagmediaan {fmt(r['rain'][1])} mm en zonurenmediaan {fmt(r['sun'][1])} uur. "
+                f"Bron: {', '.join(r['sources'])}.")
     holidays=[r for r in rows if holiday(r['d'])]
     if holidays:
         out.append(section('Feestdagen in zicht',para(' '.join(dayline(r) for r in holidays))+uncertainty(holidays)))
@@ -66,6 +82,14 @@ def render_extra(manifest,previous=None):
         body=' '.join(dayline(r) for r in regular)
         if len(regular)<len(days): body+=(' ' if body else '')+'Voor het weer op de feestdag(en) zie hierboven.'
         out.append(section(title,para(body)+uncertainty(days)))
+    long_holidays=[r for r in extended if holiday(r['d'])]
+    if long_holidays:
+        out.append(section('Feestdagen op langere termijn', ''.join(para(ensembleline(r)) for r in long_holidays)+para('Indicatieve ensembleverwachting; P20–P80 zijn per model berekende en vervolgens gemiddelde percentielen. De verwachting kan nog sterk veranderen.')))
+    long_weekends={}
+    for r in extended:
+        if r['d'].weekday()>=5 and not holiday(r['d']):long_weekends.setdefault(r['d']-timedelta(days=r['d'].weekday()-5),[]).append(r)
+    for start,days in sorted(long_weekends.items()):
+        out.append(section('Weekend op langere termijn · '+label(start), ''.join(para(ensembleline(r)) for r in days)+para('Indicatief; grote onzekerheid op deze termijn.')))
     def wind(r):
         v=r.get('windBft',r.get('wind_bft'))
         return v if isinstance(v,(int,float)) and math.isfinite(v) and 0<=v<=12 else None
