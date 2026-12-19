@@ -1390,7 +1390,7 @@ async def make_images() -> None:
   }
   const source=document.createElement('div');
   source.style.cssText='background:#fff;border:1px solid #d5e5ee;border-radius:10px;padding:12px;color:#36566b;font-size:12px;line-height:1.5';
-  const heading=document.createElement('div');heading.style.cssText='font-weight:700;font-size:14px;margin-bottom:5px';heading.textContent='Over deze verwachting';source.appendChild(heading);
+  const sourceHeading=document.createElement('div');sourceHeading.style.cssText='font-weight:700;font-size:14px;margin-bottom:5px';sourceHeading.textContent='Over deze verwachting';source.appendChild(sourceHeading);
   const intro=document.createElement('div');intro.textContent='De pluimen tonen de middelste verwachting en de spreiding. Modelkansen zijn aandelen ensembleleden, geen gekalibreerde kansen. Ontbrekende gegevens tellen niet mee.';source.appendChild(intro);
   const label=document.createElement('div');label.style.cssText='font-weight:700;margin:10px 0 4px';label.textContent='Beschikbare temperatuurmodellen';source.appendChild(label);
   const groups=[];
@@ -1400,7 +1400,7 @@ async def make_images() -> None:
   }
   const fmt=d=>new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
   for(const g of groups){const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;border-top:1px solid #e4edf2;padding:5px 0';const period=document.createElement('span');period.textContent=fmt(g.start)+(g.start===g.end?'':' t/m '+fmt(g.end));const models=document.createElement('span');models.style.fontWeight='600';models.textContent=g.names||'Geen gegevens';row.append(period,models);source.appendChild(row);}
-  const note=document.createElement('div');note.style.cssText='font-size:10px;color:#5b7587;margin-top:6px';note.textContent='P20/P50/P80 per model, daarna gemiddeld. Bronnen tellen even zwaar; dekking verschilt per variabele. Ophaaltijd is geen modelruntijd.';source.appendChild(note);section.appendChild(source);
+  const sourceNote=document.createElement('div');sourceNote.style.cssText='font-size:10px;color:#5b7587;margin-top:6px';sourceNote.textContent='P20/P50/P80 per model, daarna gemiddeld. Bronnen tellen even zwaar; dekking verschilt per variabele. Ophaaltijd is geen modelruntijd.';source.appendChild(sourceNote);section.appendChild(source);
   variants[horizon]=section.outerHTML;
   if(horizon===15){const risks=root.querySelector('.ricoRiskBox'); if(risks)risks.insertAdjacentElement('afterend',section); else root.appendChild(section);}
   }
