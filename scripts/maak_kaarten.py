@@ -1466,7 +1466,7 @@ async def make_images() -> None:
                 const hi=document.createElement('div');hi.textContent=`${Math.round(max)}°`;hi.style.cssText='font-size:26px;line-height:1.1;font-weight:900;color:#c33c36';
                 const lo=document.createElement('div');lo.textContent=`${Math.round(min)}°`;lo.style.cssText='font-size:17px;line-height:1.35;font-weight:750;color:#1977b7';
                 const bar=document.createElement('div');bar.style.cssText=`height:${Math.max(12,Math.min(65,24+max*2))}px;width:20px;margin:3px auto;border-radius:6px;background:linear-gradient(#f4b442,#008bb9)`;const wet=document.createElement('div');wet.textContent=Number.isFinite(rain)?rain.toLocaleString('nl-NL',{maximumFractionDigits:1})+' mm':'—';wet.style.fontSize='10px';item.append(dateEl,icon,hi,bar,lo,wet);grid.appendChild(item);
-                data.push({date,max,min,rain,type:row.dataset.type||'',symbol:ico,day:dayName});
+                data.push({date,max,min,rain,sun:number(row,'sun'),confidence:row.querySelector('.rico5DayConfidence')?.textContent?.trim()||'',type:row.dataset.type||'',symbol:ico,day:dayName});
               }
               header.appendChild(grid);
               const footer=document.createElement('div');footer.textContent='Rood: maximum · blauw: minimum · de uitgebreide 5-daagse volgt hieronder';
@@ -1839,8 +1839,8 @@ async def make_images() -> None:
                       const old=root.querySelectorAll('.rico5DayRow');
                       if(old.length!==10)throw Error('Verwacht tien bron-dagregels vóór verkorting');
                       [...old].slice(5).forEach(node=>node.remove());
-                      const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
-                      if(header)header.textContent=header.textContent.replace('komende 10 dagen','weersverwachting');
+                      const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende (?:5|10) dagen/.test(x.textContent||''));
+                      if(header)header.textContent=header.textContent.replace(/komende (?:5|10) dagen/,'weersverwachting');
                       const national=document.createElement('section');national.id='ricoExportNationalThree';
                       national.style.cssText='box-sizing:border-box;margin:12px 8px;background:#edf7fd;border:1px solid #c6ddec;border-radius:13px;overflow:hidden';
                       national.appendChild(img);
@@ -1871,8 +1871,8 @@ async def make_images() -> None:
             if await forecast.locator('.rico5DayRow').count()!=5:
                 raise RuntimeError('Randstad-opmaak bevat niet vijf dagregels')
             layout_status=await forecast.evaluate("""root=>{
-              const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
-              if(header)header.textContent=header.textContent.replace('komende 10 dagen','weersverwachting');
+              const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende (?:5|10) dagen/.test(x.textContent||''));
+              if(header)header.textContent=header.textContent.replace(/komende (?:5|10) dagen/,'weersverwachting');
               const national=root.querySelector('#ricoExportNationalThree');
               const plume=root.querySelector('#ricoExportRandstadPlumes');
               const ec46=root.querySelector('#ricoExportEC46');
@@ -1918,7 +1918,7 @@ async def make_images() -> None:
             finally:
                 await forecast.evaluate("""root=>{for(const n of root.querySelectorAll('[data-test-old-display]')){n.style.display=n.dataset.testOldDisplay;delete n.dataset.testOldDisplay}}""")
             publication = {'schema':1,'publishedAt':datetime.now(ZoneInfo('Europe/Amsterdam')).isoformat(),
-                           'weather':narrative,'textSource':'bestaande regionale exporttekst', 'assets':assets}
+                           'days':strip_info['days'],'weather':narrative,'textSource':'bestaande regionale exporttekst', 'assets':assets}
             (OUT/'weerbericht.json').write_text(json.dumps(publication,ensure_ascii=False,indent=2),encoding='utf-8')
             print('WordPress-PNG gecontroleerd:',json.dumps(layout_status,ensure_ascii=False),flush=True)
             # Een simpele startpagina is vereist voor GitHub Pages. Deze bevat

@@ -1,5 +1,6 @@
 """Optional WordPress.com REST update of one explicitly configured page."""
 import os, json, html, re, urllib.request
+from weer_extra import render_extra
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 BASE='https://dcschroder-alt.github.io/ricoweer-kaarten/'
@@ -21,6 +22,7 @@ def content(data, manifest):
     months='januari februari maart april mei juni juli augustus september oktober november december'.split()
     updated=f'Bijgewerkt op {days[stamp.weekday()]} {stamp.day} {months[stamp.month-1]} om {stamp:%H:%M} uur.'
     out='<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+''.join('<p>'+e(x)+'</p>' for x in data['text'].splitlines() if x.strip())
+    out+=render_extra(manifest,{'days':data.get('previousDays',[])})
     assets=manifest['assets']; expected={'randstad':'randstad-7dagen.png','nederland':'nederland-3dagen.png','pluimen':'pluimen.png','ec46':'ec46.png'}
     if any(assets.get(k)!=v for k,v in expected.items()): raise ValueError('Kaarten onvolledig')
     for k,title in [('randstad','Randstad: 10 dagen overzicht en 5 dagen uitgebreid'),('nederland','Nederland: 3 dagen'),('pluimen','Ensemblepluimen: 15 dagen'),('ec46','EC46: zes weken')]:

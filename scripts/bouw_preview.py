@@ -4,6 +4,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from wordpress_preview import capture
 from zonpluim import summarize, render
+from weer_extra import render_extra
+import urllib.request
 
 async def main():
     out=Path(os.environ.get('OUTPUT_DIR','public'))
@@ -14,6 +16,13 @@ async def main():
     e=html.escape
     stamp=datetime.fromisoformat(data['capturedAt']); days=['maandag','dinsdag','woensdag','donderdag','vrijdag','zaterdag','zondag']; months=['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december']; updated=f'Bijgewerkt op {days[stamp.weekday()]} {stamp.day} {months[stamp.month-1]} om {stamp:%H:%M} uur.'
     fragment='<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+''.join('<p>'+e(x)+'</p>' for x in data['text'].splitlines() if x.strip())
+    previous=None
+    try:
+        with urllib.request.urlopen('https://dcschroder-alt.github.io/ricoweer-kaarten/weerbericht.json',timeout=10) as response: previous=json.load(response)
+        if datetime.fromisoformat(previous['publishedAt'])>=datetime.fromisoformat(manifest['publishedAt']):previous=None
+    except Exception: previous=None
+    data['previousDays']=(previous or {}).get('days',[])
+    fragment+=render_extra(manifest,{'days':data['previousDays']})
     for key,title in [('randstad','Randstad – 5 dagen'),('nederland','Nederland – 3 dagen'),('pluimen','Ensemblepluimen'),('ec46','EC46')]:
         name=manifest['assets'].get(key)
         if key=='pluimen' and (out/'pluimvarianten.json').exists():
