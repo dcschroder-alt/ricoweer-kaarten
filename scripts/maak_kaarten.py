@@ -750,7 +750,7 @@ async def make_images() -> None:
             try:
                 plume_info = await forecast.evaluate(r"""async (root) => {
   const rows = [...root.querySelectorAll('.rico5DayRow')];
-  const dates = rows.map(r => r.dataset.date);
+  let dates = Array.from({length:15},(_,i)=>new Date(Date.parse(rows[0].dataset.date+'T12:00:00Z')+i*86400000).toISOString().slice(0,10));
   const sunDates = Array.from({length:15},(_,i)=>new Date(Date.parse(dates[0]+'T12:00:00Z')+i*86400000).toISOString().slice(0,10));
   const winter = [10,11,12,1,2,3].includes(Number(dates[0]?.slice(5,7)));
   // Three representatives for existing Randstad subregions, not a claim of full areal coverage.
@@ -910,7 +910,7 @@ async def make_images() -> None:
   const fetchSnowDepth=async model=>{
     const q=new URLSearchParams({
       latitude:places.map(p=>p.lat).join(','),longitude:places.map(p=>p.lon).join(','),
-      hourly:'snow_depth',models:model,timezone:'Europe/Amsterdam',forecast_days:'12'
+      hourly:'snow_depth',models:model,timezone:'Europe/Amsterdam',forecast_days:'16'
     });
     const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),10000);
     try{
@@ -1007,9 +1007,12 @@ async def make_images() -> None:
   );
   const ns='http://www.w3.org/2000/svg';
   const make=(name,attrs={},txt)=>{const node=document.createElementNS(ns,name);for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));if(txt!==undefined)node.textContent=txt;return node};
+  const fullDates=dates.slice(); const variants={};
+  for(const horizon of [5,6,7,10,15]){
+  dates=fullDates.slice(0,horizon);
   const section=document.createElement('section'); section.id='ricoExportRandstadPlumes';
   section.style.cssText='box-sizing:border-box;margin:12px 8px;padding:12px;background:#eff7fd;border:1px solid #bcd9ed;border-radius:12px;font:13px/1.45 Arial,sans-serif;color:#173f5b';
-  const heading=document.createElement('div');heading.textContent='📈 Randstad · pluimen en kansen (10 dagen)';
+  const heading=document.createElement('div');heading.textContent=`📈 Randstad · pluimen en kansen (${horizon} dagen)`;
   heading.style.cssText='font-weight:800;font-size:18px;margin:0 0 4px';section.appendChild(heading);
   const note=document.createElement('div');
   note.textContent=available.length?available.map(m=>modelName(m.model)).join(' + ')+
@@ -1024,7 +1027,7 @@ async def make_images() -> None:
     const title=document.createElement('div');title.textContent=chart.title;title.style.cssText='font-weight:800;font-size:14px;margin:0 8px 2px';card.appendChild(title);
     const detail=document.createElement('div');detail.textContent=chart.detail;detail.style.cssText='font-size:11px;margin:0 8px 7px;color:#637b8d';card.appendChild(detail);
     const svg=make('svg',{viewBox:chart.kind==='sun-chance'?'0 0 520 245':'0 0 520 228',width:'100%',height:'auto',role:'img','aria-label':chart.title});
-    const x=i=>54+i*49, top=24,bottom=187;
+    const x=i=>54+i*(441/Math.max(1,dates.length-1)), top=24,bottom=187;
     let samples;
     if(chart.kind==='temp')samples=dates.map(d=>({max:tempStats(d,'tx'),min:tempStats(d,'tn')}));
     else if(chart.kind==='rain-plume')samples=dates.map(d=>tempStats(d,'rain'));
@@ -1388,15 +1391,19 @@ async def make_images() -> None:
   source.textContent='Neerslagverwachting: dagelijkse ensemblemediaan P50 (mm) als staven; P20–P80 als aanvullende spreiding voor natste dagen; modelkwantielen per bron, daarna gemiddeld over beschikbare bronnen. Neerslagkans: drempels ≥ 1, 3 en 10 mm/dag, gestapeld zonder dubbeltelling. Modelkansen = aandeel ensembleleden; geen gekalibreerde kans. Randstad-steekproef: kust, west en Utrecht/Flevoland. Ensemble-ophaaltijd is niet de modelruntijd. Ontbrekende waarden tellen niet mee.';
   source.textContent+=' Zon: volledige lokale dagen; kansen op 40/60/80% van de astronomische daglichtduur per locatie. Zonpluim: P20/P50/P80 per model, daarna gemiddeld. Minstens vijf bruikbare leden per bron en dag; ontbrekende zonuren worden niet nul.';
   source.style.cssText='font-size:10px;color:#5b7587';section.appendChild(source);
-  const risks=root.querySelector('.ricoRiskBox');
-  if(risks)risks.insertAdjacentElement('afterend',section);
-  else root.appendChild(section);
-  return {available:available.map(m=>m.model),plots:charts.map(c=>c.title),dateCount:dates.length,
+  const coverage=document.createElement('div'); coverage.style.cssText='font-size:11px'; coverage.textContent='Beschikbaarheid temperatuur per dag: '+dates.map(d=>short(d)+': '+(available.filter(m=>(m.days[d]?.tx||[]).length>=5).map(m=>modelName(m.model)).join(' + ')||'geen')).join(' · '); section.appendChild(coverage);
+  variants[horizon]=section.outerHTML;
+  if(horizon===15){const risks=root.querySelector('.ricoRiskBox'); if(risks)risks.insertAdjacentElement('afterend',section); else root.appendChild(section);}
+  }
+  dates=fullDates;
+  return {variants,available:available.map(m=>m.model),plots:charts.map(c=>c.title),dateCount:dates.length,
     sunMembers:available.map(m=>({model:m.model,days:Object.fromEntries(sunDates.map(d=>[d,m.days[d]?.sun||[]]))})),sunshineSources:sunModels.map(m=>m.model),sunChanceSources:sunChanceModels.map(m=>m.model),
     fetchedAt:available.length?fetchedAt:null,
     scanAt:Number(root.dataset.scanSavedAt)||null};
 }
 """)
+                variants=plume_info.pop('variants',{})
+                (OUT/'pluimvarianten.json').write_text(json.dumps(variants,ensure_ascii=False),encoding='utf-8')
                 sun_members=plume_info.pop('sunMembers',[])
                 (OUT/'zonleden.json').write_text(json.dumps({'models':sun_members,'fetchedAt':plume_info.get('fetchedAt')},ensure_ascii=False),encoding='utf-8')
                 print('Randstad-pluimen:', json.dumps(plume_info,ensure_ascii=False),flush=True)
@@ -1426,8 +1433,8 @@ async def make_images() -> None:
             # Visuele vijfdaagse boven de uitgebreide Randstad-10-daagse.
             # Alleen reeds gevalideerde DAG-waarden; geen API-calls of uurmix.
             strip_info = await forecast.evaluate(r"""root => {
-              const rows=[...root.querySelectorAll('.rico5DayRow')].slice(0,5);
-              if(rows.length!==5)throw Error('Geen vijf volledige Randstad-dagen voor de overzichtsstrook');
+              const rows=[...root.querySelectorAll('.rico5DayRow')].slice(0,10);
+              if(rows.length!==10)throw Error('Geen vijf volledige Randstad-dagen voor de overzichtsstrook');
               const number=(node,key)=>{const raw=node.dataset[key];return raw==null||raw===''?null:Number(raw)};
               const symbol=(type,rain)=>{
                 const t=(type||'').toLowerCase();
@@ -1444,7 +1451,7 @@ async def make_images() -> None:
               const header=document.createElement('section');header.id='ricoExportRandstadFiveStrip';
               header.setAttribute('aria-label','Randstad: vijf dagen in een oogopslag');
               header.style.cssText='box-sizing:border-box;margin:9px 8px 12px;padding:12px 10px 13px;border-radius:13px;border:1px solid #c3dceb;background:#f7fbff;font:13px Arial,sans-serif;color:#164b6d';
-              const title=document.createElement('div');title.textContent='Randstad · 5 dagen in één oogopslag';
+              const title=document.createElement('div');title.textContent='Randstad · 10 dagen in één oogopslag';
               title.style.cssText='font-size:15px;font-weight:850;color:#07527a;margin:0 0 9px';header.appendChild(title);
               const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px';
               const data=[];
@@ -1459,15 +1466,15 @@ async def make_images() -> None:
                 const icon=document.createElement('div');icon.textContent=ico;icon.style.cssText='font-size:25px;line-height:1.4;margin:2px 0';
                 const hi=document.createElement('div');hi.textContent=`${Math.round(max)}°`;hi.style.cssText='font-size:26px;line-height:1.1;font-weight:900;color:#c33c36';
                 const lo=document.createElement('div');lo.textContent=`${Math.round(min)}°`;lo.style.cssText='font-size:17px;line-height:1.35;font-weight:750;color:#1977b7';
-                item.append(dateEl,icon,hi,lo);grid.appendChild(item);
+                const bar=document.createElement('div');bar.style.cssText='height:28px;width:20px;margin:3px auto;border-radius:6px;background:linear-gradient(#f4b442,#008bb9)';const wet=document.createElement('div');wet.textContent=Number.isFinite(rain)?rain.toLocaleString('nl-NL',{maximumFractionDigits:1})+' mm':'—';wet.style.fontSize='10px';item.append(dateEl,icon,hi,bar,lo,wet);grid.appendChild(item);
                 data.push({date,max,min,rain,type:row.dataset.type||'',symbol:ico,day:dayName});
               }
               header.appendChild(grid);
-              const footer=document.createElement('div');footer.textContent='Rood: maximum · blauw: minimum · de uitgebreide 7-daagse volgt hieronder';
+              const footer=document.createElement('div');footer.textContent='Rood: maximum · blauw: minimum · de uitgebreide 5-daagse volgt hieronder';
               footer.style.cssText='font-size:10px;color:#54748b;margin-top:9px;line-height:1.35';header.appendChild(footer);
               const intro=root.querySelector('#ricoExportRandstadNarrative');
               if(!intro||!intro.parentNode)throw Error('Randstad-weerbericht ontbreekt vóór overzichtsstrook');
-              intro.parentNode.insertBefore(header,intro);
+              intro.parentNode.insertBefore(header,intro); intro.remove();
               return {days:data,created:true};
             }""")
             print('Randstad-vijfdaagse strook:', len(strip_info['days']),'dagen uit gevalideerde dagscan',flush=True)
@@ -1832,9 +1839,9 @@ async def make_images() -> None:
                       img.style.cssText='display:block;width:100%;height:auto';
                       const old=root.querySelectorAll('.rico5DayRow');
                       if(old.length!==10)throw Error('Verwacht tien bron-dagregels vóór verkorting');
-                      [...old].slice(7).forEach(node=>node.remove());
+                      [...old].slice(5).forEach(node=>node.remove());
                       const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
-                      if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 7 dagen');
+                      if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 5 dagen');
                       const national=document.createElement('section');national.id='ricoExportNationalThree';
                       national.style.cssText='box-sizing:border-box;margin:12px 8px;background:#edf7fd;border:1px solid #c6ddec;border-radius:13px;overflow:hidden';
                       national.appendChild(img);
@@ -1847,7 +1854,7 @@ async def make_images() -> None:
                       const actual=[...root.children].filter(node=>expected.includes(node));
                       if(actual.some((node,i)=>node!==expected[i]))throw Error('Volgorde Nederland/pluimen/EC46 onjuist');
                       const labels={days:[...root.querySelectorAll('.rico5DayRow')].map(x=>x.dataset.date),nationalImageReady:img.complete&&img.naturalWidth>0,order:actual.map(node=>node.id),plume:!!plume,ec46:!!ec46};
-                      if(labels.days.length!==7)throw Error('Randstad toont niet precies zeven dagen');
+                      if(labels.days.length!==5)throw Error('Randstad toont niet precies vijf dagen');
                       if(plume&&root.lastElementChild!==plume&&!ec46)throw Error('Pluimvolgorde onjuist');
                       return labels;
                     }""",{'url':national_url})
@@ -1861,12 +1868,12 @@ async def make_images() -> None:
             # Bewaar dezelfde gecontroleerde indeling op de bestaande drie URL's.
             # Bij uitval van nationale data blijft de Randstad publiceerbaar.
             if await forecast.locator('.rico5DayRow').count()==10:
-                await forecast.evaluate("""root=>{[...root.querySelectorAll('.rico5DayRow')].slice(7).forEach(n=>n.remove());const plume=root.querySelector('#ricoExportRandstadPlumes');const ec46=root.querySelector('#ricoExportEC46');if(plume)root.appendChild(plume);if(ec46)root.appendChild(ec46)}""")
-            if await forecast.locator('.rico5DayRow').count()!=7:
-                raise RuntimeError('Randstad-opmaak bevat niet zeven dagregels')
+                await forecast.evaluate("""root=>{[...root.querySelectorAll('.rico5DayRow')].slice(5).forEach(n=>n.remove());const plume=root.querySelector('#ricoExportRandstadPlumes');const ec46=root.querySelector('#ricoExportEC46');if(plume)root.appendChild(plume);if(ec46)root.appendChild(ec46)}""")
+            if await forecast.locator('.rico5DayRow').count()!=5:
+                raise RuntimeError('Randstad-opmaak bevat niet vijf dagregels')
             layout_status=await forecast.evaluate("""root=>{
               const header=[...root.querySelectorAll('*')].find(x=>x.children.length===0&&/Randstad · komende 10 dagen/.test(x.textContent||''));
-              if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 7 dagen');
+              if(header)header.textContent=header.textContent.replace('komende 10 dagen','komende 5 dagen');
               const national=root.querySelector('#ricoExportNationalThree');
               const plume=root.querySelector('#ricoExportRandstadPlumes');
               const ec46=root.querySelector('#ricoExportEC46');
@@ -1927,7 +1934,7 @@ async def make_images() -> None:
 <p>De kaarten worden meerdere keren per dag gecontroleerd. Bij ontbrekende actuele gegevens blijft de vorige publicatie behouden.</p>
 <img src="morgen.png" alt="Landelijke weersverwachting voor morgen">
 <img src="overmorgen.png" alt="Landelijke weersverwachting voor overmorgen">
-<h2>Randstad 7 dagen, Nederland 3 dagen, ensemblepluimen en EC46</h2><img src="randstad-10dagen.png" alt="Zeven dagen Randstad, Nederland drie dagen en tien dagen pluimen"><h2>Randstad · zeven dagen (compact)</h2><img src="randstad-10dagen-compact.png" alt="Zevendaagse verwachting voor de Randstad"><h2>Morgenkaart met tiendaagse</h2><img src="widget.png" alt="Morgenkaart met Randstadverwachting">
+<h2>Randstad 5 dagen, Nederland 3 dagen, ensemblepluimen en EC46</h2><img src="randstad-10dagen.png" alt="Vijf dagen Randstad, Nederland drie dagen en vijftien dagen pluimen"><h2>Randstad · vijf dagen (compact)</h2><img src="randstad-10dagen-compact.png" alt="Vijfdaagse verwachting voor de Randstad"><h2>Morgenkaart met tiendaagse</h2><img src="widget.png" alt="Morgenkaart met Randstadverwachting">
 </body></html>"""
             (OUT / 'index.html').write_text(landing, encoding='utf-8')
             print("Succes: morgen.png, overmorgen.png, widget.png, randstad-5dagen.png (10 dagen, bestaande URL), randstad-10dagen-compact.png en randstad-10dagen.png zijn gecontroleerd en gereed voor publicatie.", flush=True)
@@ -1984,7 +1991,7 @@ def restore_previous_publication() -> bool:
 <p>De nieuwste brongegevens waren tijdelijk niet beschikbaar. De bestaande kaarten zijn ongewijzigd behouden; de oorspronkelijke updatevermelding in de PNG's blijft leidend.</p>
 <h2>Morgen</h2><img src="morgen.png" alt="Laatst beschikbare morgenkaart">
 <h2>Overmorgen</h2><img src="overmorgen.png" alt="Laatst beschikbare overmorgenkaart">
-<h2>Randstad - 7 dagen</h2><img src="randstad-10dagen.png" alt="Laatst beschikbare Randstadverwachting">
+<h2>Randstad - 5 dagen</h2><img src="randstad-10dagen.png" alt="Laatst beschikbare Randstadverwachting">
 <h2>Randstad compact</h2><img src="randstad-10dagen-compact.png" alt="Laatst beschikbare compacte Randstadverwachting">
 <h2>Widget</h2><img src="widget.png" alt="Laatst beschikbare widget">
 </body></html>"""
