@@ -1150,7 +1150,6 @@ async def make_images() -> None:
         const attrs={x1:54,y1:yy,x2:499,y2:yy,
           stroke:zero?'#245779':cold?'#7798ae':'#cfdee8',
           'stroke-width':zero?2.2:cold?1.55:1};
-        if(cold)attrs['stroke-dasharray']='5 4';
         svg.appendChild(make('line',attrs));
         svg.appendChild(make('text',{x:47,y:yy+3.5,'font-size':11,'text-anchor':'end',
           'font-weight':(zero||cold)?800:500,
