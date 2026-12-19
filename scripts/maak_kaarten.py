@@ -747,6 +747,7 @@ async def make_images() -> None:
             # Optionele, werkelijk regionale ECMWF/GEFS-pluimen. Bronstoring mag
             # de dagverwachting of de succesvolle kaartenexport nooit blokkeren.
             plume_image_url = None
+            plume_png = None
             extended_days = []
             try:
                 plume_info = await forecast.evaluate(r"""async (root) => {
@@ -1904,8 +1905,14 @@ async def make_images() -> None:
             await overview.evaluate("node => { const footer=node.lastElementChild; if(footer) footer.textContent='Rood: maximum · blauw: minimum'; }")
             await overview.screenshot(path=str(OUT/'randstad-overzicht.png'),type='png',animations='disabled',timeout=20000)
             assets['overzicht']='randstad-overzicht.png'
+            # Reuse the current run screenshot before later DOM changes.
+            if plume_png and len(plume_png)>10000 and any(r.get('sources') for r in extended_days):
+                (OUT/'pluimen.png').write_bytes(plume_png)
+                assets['pluimen']='pluimen.png'
+                print('Afzonderlijke pluimen gepubliceerd:',len(plume_png),flush=True)
+            else:
+                print('Geen bruikbare actuele pluimenscreenshot',flush=True)
             for key, selector, filename in [
-                ('pluimen', '#ricoExportRandstadPlumes', 'pluimen.png'),
                 ('ec46', '#ricoExportEC46', 'ec46.png'),
             ]:
                 loc = forecast.locator(selector)
