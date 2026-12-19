@@ -4,7 +4,7 @@ from html import escape
 import math
 
 def holiday(d):
-    fixed={(1,1):'Nieuwjaarsdag',(5,5):'Bevrijdingsdag',(12,25):'Eerste kerstdag',(12,26):'Tweede kerstdag'}
+    fixed={(1,1):'Nieuwjaarsdag',(5,5):'Bevrijdingsdag',(12,24):'Kerstavond',(12,31):'Oudejaarsdag',(12,25):'Eerste kerstdag',(12,26):'Tweede kerstdag'}
     k=date(d.year,4,27); k-=timedelta(days=k.weekday()==6)
     if d==k:return 'Koningsdag'
     y=d.year;a=y%19;b=y//100;c=y%100;h=(19*a+b-b//4-(b-(b+8)//25+1)//3+15)%30;l=(32+2*(b%4)+2*(c//4)-h-c%4)%7;m=(a+11*h+22*l)//451;n=h+l-7*m+114
@@ -27,7 +27,21 @@ def render_extra(manifest,previous=None):
     if not rows:return ''
     def section(title,body):return '<h3>'+escape(title)+'</h3>'+body
     def para(s):return '<p>'+escape(s)+'</p>'
-    def dayline(r):return f"{holiday(r['d']) or label(r['d']).capitalize()}: {r['type'] or 'Weersverwachting'}, {round(r['max'])} °C, minimum {round(r['min'])} °C, {fmt(r['rain'])} mm neerslag en {fmt(r['sun'])} uur zon."
+    def dayname(r):
+        return holiday(r['d']) or label(r['d'])
+    def dayline(r):
+        sun,rain=r['sun'],r['rain']
+        if sun>=6: weather='zijn er flinke zonnige perioden'
+        elif sun>=3: weather='wisselen zon en wolken elkaar af'
+        elif sun>=1: weather='is er veel bewolking, maar schijnt af en toe de zon'
+        else: weather='overheerst de bewolking'
+        if rain<=0.2: wet='Het blijft overwegend droog.'
+        elif rain<1: wet='Er kan wat neerslag vallen.'
+        elif 'shower' in str(r.get('type','')).lower(): wet='Er trekken ook buien over de regio.'
+        else: wet='Er valt van tijd tot tijd neerslag.'
+        return f"{dayname(r).capitalize()} {weather}. {wet} Het wordt ongeveer {round(r['max'])} graden, na een minimum van {round(r['min'])} graden."
+    def uncertainty(days):
+        return para('De verwachting voor deze termijn is nog onzeker.') if any((r['d']-rows[0]['d']).days>=6 for r in days) else ''
     def items(lines):return '<ul>'+''.join('<li>'+escape(s)+'</li>' for s in lines)+'</ul>'
     first=rows[:5]; signals=[]
     for key,threshold,desc in [('rain',10,'Veel neerslag mogelijk'),('max',30,'Tropische warmte mogelijk')]:
@@ -41,13 +55,24 @@ def render_extra(manifest,previous=None):
     weekends={}
     for r in rows:
         if r['d'].weekday()>=5:weekends.setdefault(r['d']-timedelta(days=r['d'].weekday()-5),[]).append(r)
+    holidays=[r for r in rows if holiday(r['d'])]
+    if holidays:
+        out.append(section('Feestdagen in zicht',para(' '.join(dayline(r) for r in holidays))+uncertainty(holidays)))
     for i,(start,days) in enumerate(sorted(weekends.items())[:2]):
-        title=('Komend weekend' if i==0 else 'Daaropvolgend weekend') if len(days)==2 else 'Weekendvooruitblik (gedeeltelijk)'
-        out.append(section(title+' · '+label(start),items([dayline(r) for r in days])+para('Indicatief; onzekerheid neemt toe op langere termijn.' if (start-rows[0]['d']).days>=5 else 'Regionale dagverwachting.')))
-    holidays=[dayline(r) for r in rows if holiday(r['d'])]
-    if holidays:out.append(section('Feestdagen in zicht',items(holidays)))
-    best=min(first,key=lambda r:(r['rain']>=1,-r['sun'],r['rain']))
-    out.append(section('Vooruitblik Randstad',items([f"Meeste zon: {label(max(rows,key=lambda r:r['sun'])['d'])} ({fmt(max(r['sun'] for r in rows))} uur).",f"Hoogste maximum: {round(max(r['max'] for r in rows))} °C op {label(max(rows,key=lambda r:r['max'])['d'])}.",f"Natste dag: {label(max(rows,key=lambda r:r['rain'])['d'])} ({fmt(max(r['rain'] for r in rows))} mm).",f"Gunstige buitendag op basis van zon en neerslag: {label(best['d'])}. Wind niet meegewogen."])))
+        title=('Komend weekend' if i==0 else 'Daaropvolgend weekend') if len(days)==2 else dayname(days[0]).capitalize()
+        if any(holiday(r['d']) for r in days):
+            title += ' · '+ ' en '.join(dayname(r) for r in days)
+        regular=[r for r in days if not holiday(r['d'])]
+        body=' '.join(dayline(r) for r in regular)
+        if len(regular)<len(days): body+=(' ' if body else '')+'Voor het weer op de feestdag(en) zie hierboven.'
+        out.append(section(title,para(body)+uncertainty(days)))
+    def wind(r):
+        v=r.get('windBft',r.get('wind_bft'))
+        return v if isinstance(v,(int,float)) and math.isfinite(v) and 0<=v<=12 else None
+    has_wind=all(wind(r) is not None for r in first)
+    best=min(first,key=lambda r:(r['rain']>=1, (wind(r)>=5) if has_wind else False,-r['sun'],r['rain'],wind(r) if has_wind else 0))
+    sunny=max(rows,key=lambda r:r['sun']); warm=max(rows,key=lambda r:r['max']); wet=max(rows,key=lambda r:r['rain'])
+    out.append(section(f'Opvallend in de komende {len(rows)} dagen',items([f"Zonnigste dag: {dayname(sunny)}, met {fmt(sunny['sun'])} uur zon.",f"Zachtste dag: {dayname(warm)}, met {round(warm['max'])} graden.",f"Natste dag: {dayname(wet)}, met {fmt(wet['rain'])} mm neerslag.",f"Gunstige buitendag in de eerste vijf dagen: {dayname(best)}. "+('Zon, neerslag en wind meegewogen.' if has_wind else 'Op basis van zon en neerslag; windgegevens ontbreken.')])+uncertainty([sunny,warm,wet])))
     old={r['d']:r for r in valid((previous or {}).get('days',[]))}; changes=[]
     for r in rows:
         p=old.get(r['d'])
