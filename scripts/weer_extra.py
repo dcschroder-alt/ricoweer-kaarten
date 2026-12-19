@@ -4,7 +4,7 @@ from html import escape
 import math
 
 def holiday(d):
-    fixed={(1,1):'Nieuwjaarsdag',(5,5):'Bevrijdingsdag',(12,24):'Kerstavond',(12,31):'Oudejaarsdag',(12,25):'Eerste kerstdag',(12,26):'Tweede kerstdag'}
+    fixed={(1,1):'Nieuwjaarsdag',(5,5):'Bevrijdingsdag',(12,31):'Oudejaarsdag',(12,25):'Eerste kerstdag',(12,26):'Tweede kerstdag'}
     k=date(d.year,4,27); k-=timedelta(days=k.weekday()==6)
     if d==k:return 'Koningsdag'
     y=d.year;a=y%19;b=y//100;c=y%100;h=(19*a+b-b//4-(b-(b+8)//25+1)//3+15)%30;l=(32+2*(b%4)+2*(c//4)-h-c%4)%7;m=(a+11*h+22*l)//451;n=h+l-7*m+114
@@ -65,38 +65,34 @@ def render_extra(manifest,previous=None):
             extended.append(dict(d=d,tx=tx,tn=tn,rain=rain,sun=sun,sources=r['sources']))
         except (KeyError,TypeError,ValueError):continue
     extended.sort(key=lambda r:r['d'])
-    def ensembleline(r):
-        return (f"{dayname(r).capitalize()}: indicatief ongeveer {round(r['tx'][1])} graden overdag "
-                f"(P20–P80: {round(r['tx'][0])} tot {round(r['tx'][2])} graden), "
-                f"minimum rond {round(r['tn'][1])} graden. "
-                f"Neerslagmediaan {fmt(r['rain'][1])} mm en zonurenmediaan {fmt(r['sun'][1])} uur. "
-                f"Bron: {', '.join(r['sources'])}.")
-    holidays=[r for r in rows if holiday(r['d'])]
-    if holidays:
-        out.append(section('Feestdagen in zicht',para(' '.join(dayline(r) for r in holidays))+uncertainty(holidays)))
-    for i,(start,days) in enumerate(sorted(weekends.items())[:2]):
-        title=('Komend weekend' if i==0 else 'Daaropvolgend weekend') if len(days)==2 else dayname(days[0]).capitalize()
-        if any(holiday(r['d']) for r in days):
-            title += ' · '+ ' en '.join(dayname(r) for r in days)
-        regular=[r for r in days if not holiday(r['d'])]
-        body=' '.join(dayline(r) for r in regular)
-        if len(regular)<len(days): body+=(' ' if body else '')+'Voor het weer op de feestdag(en) zie hierboven.'
-        out.append(section(title,para(body)+uncertainty(days)))
-    long_holidays=[r for r in extended if holiday(r['d'])]
-    if long_holidays:
-        out.append(section('Feestdagen op langere termijn', ''.join(para(ensembleline(r)) for r in long_holidays)+para('Indicatieve ensembleverwachting; P20–P80 zijn per model berekende en vervolgens gemiddelde percentielen. De verwachting kan nog sterk veranderen.')))
-    long_weekends={}
-    for r in extended:
-        if r['d'].weekday()>=5 and not holiday(r['d']):long_weekends.setdefault(r['d']-timedelta(days=r['d'].weekday()-5),[]).append(r)
-    for start,days in sorted(long_weekends.items()):
-        out.append(section('Weekend op langere termijn · '+label(start), ''.join(para(ensembleline(r)) for r in days)+para('Indicatief; grote onzekerheid op deze termijn.')))
+    def tile(r, ensemble=False):
+        tx,tn,rain,sun=(r['tx'][1],r['tn'][1],r['rain'][1],r['sun'][1]) if ensemble else (r['max'],r['min'],r['rain'],r['sun'])
+        icon='🌦️' if rain>=1 and sun>=2 else '🌧️' if rain>=1 else '☀️' if sun>=6 else '🌤️' if sun>=1 else '☁️'
+        name=escape(dayname(r).capitalize())
+        spread=f'<br><small>Temperatuurindicatie {round(r["tx"][0])}–{round(r["tx"][2])}°</small>' if ensemble else ''
+        return (f'<td style="text-align:center;vertical-align:top;padding:8px;background:#edf5fa;border:1px solid #cbdde7;width:50%">'
+                f'<strong>{name}</strong><br><span style="font-size:30px">{icon}</span><br>'
+                f'<strong style="color:#b81742;font-size:25px">{round(tx)}°</strong> '
+                f'<span style="color:#126b9e">{round(tn)}°</span><br>💧 {fmt(rain)} mm · ☀️ {fmt(sun)} uur{spread}</td>')
+    def cards(entries):
+        return '<figure class="wp-block-table"><table style="width:100%;border-collapse:separate;border-spacing:4px"><tbody>'+''.join('<tr>'+''.join(tile(r,e) for r,e in entries[i:i+2])+'</tr>' for i in range(0,len(entries),2))+'</tbody></table></figure>'
+    combined=[(r,False) for r in rows]+[(r,True) for r in extended]
+    holidays=[(r,e) for r,e in combined if holiday(r['d'])]
+    for title, entries in [('🎄 Kerstweer',[(r,e) for r,e in holidays if r['d'].month==12 and r['d'].day in (25,26)]),('🎆 Oud en nieuw',[(r,e) for r,e in holidays if (r['d'].month,r['d'].day) in ((12,31),(1,1))]),('Feestdagen',[(r,e) for r,e in holidays if (r['d'].month,r['d'].day) not in ((12,25),(12,26),(12,31),(1,1))])]:
+        if entries:out.append(section(title,cards(entries)+(para('Indicatieve verwachting; kan nog sterk veranderen.') if any(e for r,e in entries) else '')))
+    groups={}
+    for r,e in combined:
+        if r['d'].weekday()>=5 and not holiday(r['d']):groups.setdefault(r['d']-timedelta(days=r['d'].weekday()-5),[]).append((r,e))
+    for start,entries in sorted(groups.items()):
+        title='📅 Weekend '+label(start)+' – '+label(start+timedelta(days=1)) if len(entries)==2 else '📅 '+label(entries[0][0]['d']).capitalize()
+        out.append(section(title,cards(entries)+(para('Indicatieve verwachting; kan nog sterk veranderen.') if any(e for r,e in entries) else '')))
     def wind(r):
         v=r.get('windBft',r.get('wind_bft'))
         return v if isinstance(v,(int,float)) and math.isfinite(v) and 0<=v<=12 else None
     has_wind=all(wind(r) is not None for r in first)
     best=min(first,key=lambda r:(r['rain']>=1, (wind(r)>=5) if has_wind else False,-r['sun'],r['rain'],wind(r) if has_wind else 0))
     sunny=max(rows,key=lambda r:r['sun']); warm=max(rows,key=lambda r:r['max']); wet=max(rows,key=lambda r:r['rain'])
-    out.append(section(f'Opvallend in de komende {len(rows)} dagen',items([f"Zonnigste dag: {dayname(sunny)}, met {fmt(sunny['sun'])} uur zon.",f"Zachtste dag: {dayname(warm)}, met {round(warm['max'])} graden.",f"Natste dag: {dayname(wet)}, met {fmt(wet['rain'])} mm neerslag.",f"Gunstige buitendag in de eerste vijf dagen: {dayname(best)}. "+('Zon, neerslag en wind meegewogen.' if has_wind else 'Op basis van zon en neerslag; windgegevens ontbreken.')])+uncertainty([sunny,warm,wet])))
+    out.append(section(f'Opvallend in de komende {len(rows)} dagen',items([f"☀️ Zonnigste dag: {dayname(sunny)}, met {fmt(sunny['sun'])} uur zon.",f"🌡️ Zachtste dag: {dayname(warm)}, met {round(warm['max'])} graden.",f"💧 Natste dag: {dayname(wet)}, met {fmt(wet['rain'])} mm neerslag.",f"🌳 Gunstige buitendag: {dayname(best)}. "+('Zon, neerslag en wind meegewogen.' if has_wind else 'Op basis van zon en neerslag; windgegevens ontbreken.')])+uncertainty([sunny,warm,wet])))
     old={r['d']:r for r in valid((previous or {}).get('days',[]))}; changes=[]
     for r in rows:
         p=old.get(r['d'])
