@@ -24,10 +24,15 @@ def content(data, manifest):
     out='<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+''.join('<p>'+e(x)+'</p>' for x in data['text'].splitlines() if x.strip())
     out+=render_extra(manifest,{'days':data.get('previousDays',[])})
     assets=manifest['assets']; expected={'overzicht':'randstad-overzicht.png','pluimen':'pluimen.png','ec46':'ec46.png'}
-    if any(assets.get(k)!=v for k,v in expected.items()): raise ValueError('Kaarten onvolledig')
+    if assets.get('overzicht') != expected['overzicht']: raise ValueError('Tiendaags overzicht ontbreekt of manifest is verouderd')
+    for k in ('pluimen','ec46'):
+        if assets.get(k) != expected[k]: print(f'::warning::Optionele kaart {k} niet beschikbaar in actuele export')
     for k,title in [('overzicht','Randstad: 10 dagen in één oogopslag'),('pluimen','Ensemblepluimen: 15 dagen'),('ec46','EC46: zes weken')]:
         if k=='ec46':
             out+=f'<h2>Zonneschijn Randstad</h2><p><a href="{BASE}voorbeeld.html#zonpluim">Bekijk de interactieve zonpluimen en kies 5, 6, 7, 10 of 15 dagen.</a></p>'
+        if assets.get(k) != expected[k]:
+            out+=f'<p>{title}: tijdelijk niet beschikbaar.</p>'
+            continue
         out+=f'<figure class="wp-block-image"><img src="{BASE}{expected[k]}" alt="{title}" style="max-width:100%;height:auto"></figure>'
     return out+f'<p><a href="{BASE}voorbeeld.html">Bekijk alle interactieve pluimen en de volledige verwachting</a></p>'
 
