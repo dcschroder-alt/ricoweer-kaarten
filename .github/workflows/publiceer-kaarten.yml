@@ -67,6 +67,12 @@ jobs:
           test -s public/overmorgen.png
           test -s public/randstad-10dagen.png
           test -s public/index.html
+      - name: Bouw aanvullende websitepreview
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python scripts/bouw_preview.py
+        env:
+          OUTPUT_DIR: public
       - name: Configureer GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload de PNG's
@@ -130,3 +136,20 @@ jobs:
       - name: Publiceer hetzelfde artifact opnieuw
         id: deployment
         uses: actions/deploy-pages@v4
+
+  wordpress:
+    name: Werk WordPress bij (optioneel)
+    needs: [maak_kaarten, publiceer, publiceer_opnieuw]
+    if: ${{ always() && needs.maak_kaarten.result == 'success' && (needs.publiceer_opnieuw.result == 'success' || (needs.publiceer.result == 'success' && needs.publiceer.outputs.opnieuw_nodig == 'false')) && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Publiceer gevalideerde tekst
+        env:
+          WP_TOKEN: ${{ secrets.WP_TOKEN }}
+          WP_PAGE_ID: ${{ vars.WP_PAGE_ID }}
+        run: python scripts/publiceer_wordpress.py
