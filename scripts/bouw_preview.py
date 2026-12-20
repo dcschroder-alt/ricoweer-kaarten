@@ -3,6 +3,7 @@ import asyncio
 import html
 import json
 import os
+import struct
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -66,6 +67,93 @@ def text_html(data):
     return '<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+note+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())
 
 
+def png_size(blob):
+    """Read and validate the PNG signature and IHDR dimensions."""
+    if len(blob)<33 or blob[:8]!=b'\x89PNG\r\n\x1a\n' or blob[12:16]!=b'IHDR':
+        raise ValueError('Ongeldige PNG')
+    width,height=struct.unpack('>II',blob[16:24])
+    if not 300<=width<=4000 or not 200<=height<=30000:
+        raise ValueError('Onverwachte PNG-afmetingen')
+    return width,height
+
+
+async def build_plume_pngs(out, manifest, *, executable_path=None):
+    """Turn the *existing* same-run 5/6/7/10-day SVG/HTML into PNGs.
+
+    No model-data fetches, no rerender of the 15-day card, and no effect on
+    the existing forecast generation. Advertise only successfully exported
+    variants in the same manifest consumed by WordPress.
+    """
+    base_asset=manifest.get('assets',{}).get('pluimen')
+    if base_asset!='pluimen.png' or not (out/base_asset).is_file() or not (out/'pluimvarianten.json').is_file():
+        return
+    image_width,_=png_size((out/base_asset).read_bytes())
+    # The existing map exporter uses device_scale_factor=2. Its card has
+    # 8px margins on both sides; keep exactly the same chart width.
+    css_width=round(image_width/2)+16
+    if css_width<400:
+        raise ValueError('Pluimkaart te smal voor termijnafbeeldingen')
+    variants=json.loads((out/'pluimvarianten.json').read_text(encoding='utf-8'))
+    if not isinstance(variants,dict):
+        raise ValueError('Ongeldige termijnvarianten')
+    from playwright.async_api import async_playwright
+    additions={}
+    async with async_playwright() as pw:
+        launch={'headless':True}
+        if executable_path:
+            launch['executable_path']=executable_path
+        browser=await pw.chromium.launch(**launch)
+        try:
+            page=await browser.new_page(viewport={'width':css_width,'height':1000},
+                                        device_scale_factor=2,locale='nl-NL',
+                                        timezone_id='Europe/Amsterdam',java_script_enabled=False)
+            # All charts are already self-contained HTML and SVG. Block
+            # external resource requests; no new model or web queries.
+            async def block_request(route):
+                await route.abort()
+            await page.route('**/*',block_request)
+            for n in (5,6,7,10):
+                try:
+                    markup=variants.get(str(n))
+                    if not isinstance(markup,str) or not markup.strip():
+                        raise ValueError('Termijn ontbreekt')
+                    await page.set_content(
+                        '<!doctype html><html lang="nl"><meta charset="utf-8">'
+                        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;">'
+                        '<body style="margin:0;padding:0;background:#fff;font-family:Arial,sans-serif">'
+                        +markup+'</body></html>',wait_until='domcontentloaded',timeout=4000)
+                    card=page.locator('#ricoExportRandstadPlumes')
+                    if await card.count()!=1:
+                        raise ValueError('Onverwacht pluimblok')
+                    if f'({n} dagen)' not in await card.locator('div').first.text_content(timeout=3000):
+                        raise ValueError('Onjuiste termijn in pluimkop')
+                    # The expected sun and temperature sections must be
+                    # present, even when their data is temporarily missing.
+                    for kind in ('temp','sun-chance','sun-plume'):
+                        if await card.locator(f'[data-chart-kind="{kind}"]').count()!=1:
+                            raise ValueError('Onvolledig pluimblok: '+kind)
+                    blob=await card.screenshot(type='png',animations='disabled',timeout=5000)
+                    w,h=png_size(blob)
+                    if len(blob)<10000 or abs(w-image_width)>4 or h<700:
+                        raise ValueError('Termijn-PNG lijkt leeg of verkeerd geschaald')
+                    name=f'pluimen-{n}dagen.png'
+                    tmp=out/(name+'.tmp')
+                    tmp.write_bytes(blob)
+                    tmp.replace(out/name)
+                    additions[f'pluimen_{n}']=name
+                    print(f'Pluimen {n} dagen: {w}×{h}px, {len(blob)} bytes',flush=True)
+                except Exception as exc:
+                    warn(f'Pluimen {n} dagen niet beschikbaar',exc)
+        finally:
+            await browser.close()
+    if additions:
+        updated=dict(manifest,assets={**manifest['assets'],**additions})
+        write_json(out/'weerbericht.json',updated)
+        manifest.update(updated)
+
+
+
+
 async def main():
     out=Path(os.environ.get('OUTPUT_DIR','public'))
     manifest=json.loads((out/'weerbericht.json').read_text(encoding='utf-8'))
@@ -105,6 +193,12 @@ async def main():
             write_json(out/'apptekst.json',data)
     except Exception as exc:
         warn('Vorige publicatie niet beschikbaar',exc)
+    try:
+        # Keep a generous reserve inside the existing five-minute preview job.
+        # If exporting variants times out, the original 15-day PNG remains.
+        await asyncio.wait_for(build_plume_pngs(out,manifest),timeout=30)
+    except Exception as exc:
+        warn('Korte pluimtermijnen niet beschikbaar; behoud 15-daagse',exc)
     fragment=text_html(data)
     try:
         from weer_extra import render_extra

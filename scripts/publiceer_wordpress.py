@@ -11,6 +11,32 @@ def request(url, token=None, data=None):
     if data is not None: headers['Content-Type']='application/json'
     with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None, headers=headers),timeout=30) as r:
         return json.load(r)
+def figure(filename,title):
+    return f'<figure class="wp-block-image"><img src="{BASE}{filename}" alt="{html.escape(title,quote=True)}" style="max-width:100%;height:auto"></figure>'
+
+
+def plume_choice(assets):
+    """Native WordPress Details blocks, no JavaScript and no external links."""
+    if assets.get('pluimen')!='pluimen.png':
+        return '<p>Ensemblepluimen: tijdelijk niet beschikbaar.</p>'
+    available=[(n,f'pluimen-{n}dagen.png') for n in (5,6,7,10)
+               if assets.get(f'pluimen_{n}')==f'pluimen-{n}dagen.png']
+    if not available:
+        return figure('pluimen.png','Ensemblepluimen: 15 dagen')
+    available.append((15,'pluimen.png'))
+    out='<h2>Pluimen en kansen Randstad</h2><p>Kies de termijn:</p>'
+    for n,name in available:
+        attrs={'showContent':True} if n==15 else {}
+        attr_json=(' '+json.dumps(attrs,separators=(',',':'))) if attrs else ''
+        title=f'{n} dagen'
+        opened=' open' if n==15 else ''
+        out+=f'<!-- wp:details{attr_json} -->\n<details class="wp-block-details" name="ricoweer-pluimtermijn"{opened}><summary>{title}</summary>\n'
+        out+='<!-- wp:image {"sizeSlug":"full","linkDestination":"none"} -->\n'
+        out+=f'<figure class="wp-block-image size-full"><img src="{BASE}{name}" alt="Randstad: pluimen en kansen ({n} dagen)" loading="lazy"/></figure>\n'
+        out+='<!-- /wp:image -->\n</details>\n<!-- /wp:details -->\n'
+    return out
+
+
 def content(data, manifest):
     e=html.escape
     source=data.get('source','app')
@@ -54,13 +80,13 @@ def content(data, manifest):
     if assets.get('overzicht') != expected['overzicht']: raise ValueError('Tiendaags overzicht ontbreekt of manifest is verouderd')
     for k in ('pluimen','ec46'):
         if assets.get(k) != expected[k]: print(f'::warning::Optionele kaart {k} niet beschikbaar in actuele export')
-    for k,title in [('overzicht','Randstad: 10 dagen in één oogopslag'),('pluimen','Ensemblepluimen: 15 dagen'),('ec46','EC46: zes weken')]:
-        if k=='ec46':
-            out+=f'<h2>Zonneschijn Randstad</h2><p><a href="{BASE}voorbeeld.html#zonpluim">Bekijk de interactieve zonpluimen en kies 5, 6, 7, 10 of 15 dagen.</a></p>'
-        if assets.get(k) != expected[k]:
-            out+=f'<p>{title}: tijdelijk niet beschikbaar.</p>'
-            continue
-        out+=f'<figure class="wp-block-image"><img src="{BASE}{expected[k]}" alt="{title}" style="max-width:100%;height:auto"></figure>'
+    out+=figure(expected['overzicht'],'Randstad: 10 dagen in één oogopslag')
+    # Sun charts are part of each plume image. Do not send visitors to GitHub.
+    out+=plume_choice(assets)
+    if assets.get('ec46') == expected['ec46']:
+        out+=figure(expected['ec46'],'EC46: zes weken')
+    else:
+        out+='<p>EC46: zes weken: tijdelijk niet beschikbaar.</p>'
     return out
 
 def main():
