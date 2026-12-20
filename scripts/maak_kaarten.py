@@ -470,7 +470,7 @@ async def make_images() -> None:
   const title=document.createElement('div');title.textContent=head;title.style.cssText='font-size:19px;line-height:1.25;font-weight:800;margin-bottom:9px;color:#07527a';box.appendChild(title);
   const scanMs=Number(el.dataset.scanSavedAt);
   if(Number.isFinite(scanMs)&&scanMs>0){const meta=document.createElement('div');
-    meta.textContent='Dagverwachting: modelscan '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(scanMs))+' · pluimen hebben een eigen ophaaltijd';
+    meta.textContent='Dagverwachting: modelscan '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}).format(new Date(scanMs))+' · pluimen hebben een eigen ophaaltijd';
     meta.style.cssText='font-size:11px;color:#416981;margin:-2px 0 10px';box.appendChild(meta);}
   for(const sentence of texts){const para=document.createElement('p');para.textContent=sentence;para.style.cssText='margin:0 0 9px';box.appendChild(para);}
   box.lastElementChild.style.marginBottom='0';
@@ -661,7 +661,7 @@ async def make_images() -> None:
                 brief.style.cssText='margin:0 0 11px;padding:9px 11px;background:#e1f0fb;border-left:4px solid #2587bd;border-radius:8px;font-size:13px;font-weight:750;color:#1a5276';
                 box.appendChild(brief);
               }
-              const fmt=d=>new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
+              const fmt=d=>new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
               if(pack.weeks?.length){
                 const valid=pack.weeks.filter(w=>Number.isFinite(w.txMin)&&Number.isFinite(w.txMax));
                 const axisLo=valid.length?Math.floor(Math.min(...valid.map(w=>Math.min(w.txMin,w.txMax)))-2):0;
@@ -1122,7 +1122,7 @@ async def make_images() -> None:
   heading.style.cssText='font-weight:800;font-size:18px;margin:0 0 4px';section.appendChild(heading);
   const note=document.createElement('div');
   note.textContent=available.length?available.map(m=>modelName(m.model)).join(' + ')+
-    ' · regionale mediaan · ensemble-aanvraag '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(fetchedAt)):
+    ' · regionale mediaan · ensemble-aanvraag '+new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}).format(new Date(fetchedAt)):
     'Ensemblegegevens tijdelijk niet beschikbaar; geen kansen ingevuld.';
   note.style.cssText='font-size:11px;color:#536f83;margin-bottom:10px';section.appendChild(note);
   const short=date=>new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',timeZone:'UTC'})
@@ -1505,7 +1505,7 @@ async def make_images() -> None:
     const names=available.filter(m=>(m.days[d]?.tx||[]).length>=5).map(m=>modelName(m.model)).join(' + ');
     const last=groups[groups.length-1];if(last&&last.names===names){last.end=d;}else{groups.push({start:d,end:d,names});}
   }
-  const fmt=d=>new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
+  const fmt=d=>new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
   for(const g of groups){const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;border-top:1px solid #e4edf2;padding:5px 0';const period=document.createElement('span');period.textContent=fmt(g.start)+(g.start===g.end?'':' t/m '+fmt(g.end));const models=document.createElement('span');models.style.fontWeight='600';models.textContent=g.names||'Geen gegevens';row.append(period,models);source.appendChild(row);}
   const sourceNote=document.createElement('div');sourceNote.style.cssText='font-size:10px;color:#5b7587;margin-top:6px';sourceNote.textContent='P20/P50/P80 per model, daarna gemiddeld. Bronnen tellen even zwaar; dekking verschilt per variabele. Ophaaltijd is geen modelruntijd.';source.appendChild(sourceNote);section.appendChild(source);
   variants[horizon]=section.outerHTML;

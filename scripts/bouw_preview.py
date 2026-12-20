@@ -3,6 +3,7 @@ import asyncio
 import html
 import json
 import os
+import re
 import struct
 import urllib.request
 from datetime import datetime, timedelta
@@ -65,7 +66,7 @@ def text_html(data, manifest=None):
     if data.get('source')!='regional_fallback':
         stamp=max(captured,stamp)
     def short(dt):
-        return f'{"ma di wo do vr za zo".split()[dt.weekday()]} {dt.day} {"jan feb mrt apr mei jun jul aug sep okt nov dec".split()[dt.month-1]}, {dt:%H:%M}'
+        return f'{"ma di wo do vr za zo".split()[dt.weekday()]} {dt.day} {MONTHS[dt.month-1]}, {dt:%H:%M}'
     updated=f'Bijgewerkt: {short(stamp)}'
     note=''
     if data.get('source') == 'regional_fallback':
@@ -79,7 +80,14 @@ def text_html(data, manifest=None):
         outlook=regional_outlook(data,manifest)
     except Exception as exc:
         warn('Eindredactie overgeslagen',exc)
-    return '<p><strong>'+e(updated)+'</strong></p><h2>'+e(data['title'])+'</h2>'+note+(('<p><small>'+e(scope)+'</small></p>') if scope else '')+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())+outlook
+    # Houten is the underlying validation location, not the public region name.
+    # Do NOT recalculate or silently present a point forecast as an area mean.
+    title=re.sub(r'\bHouten\b','Randstad',data['title'],flags=re.I)
+    display_text=re.sub(r'\bin Houten\b','op het referentiepunt in de Randstad',display_text,flags=re.I)
+    display_text=re.sub(r'\bHouten\b','het referentiepunt in de Randstad',display_text,flags=re.I)
+    if data.get('source')!='regional_fallback' and not scope:
+        scope='Weerbericht Randstad (lokaal referentiepunt).'
+    return '<p><strong>'+e(updated)+'</strong></p><h2>'+e(title)+'</h2>'+note+(('<p><small>'+e(scope)+'</small></p>') if scope else '')+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())+outlook
 
 
 def png_size(blob):

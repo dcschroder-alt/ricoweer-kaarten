@@ -12,7 +12,7 @@ def holiday(d):
     easter=date(y,n//31,n%31+1)
     return fixed.get((d.month,d.day)) or {-2:'Goede Vrijdag',0:'Eerste paasdag',1:'Tweede paasdag',39:'Hemelvaartsdag',49:'Eerste pinksterdag',50:'Tweede pinksterdag'}.get((d-easter).days)
 
-def label(d):return f'{"maandag dinsdag woensdag donderdag vrijdag zaterdag zondag".split()[d.weekday()]} {d.day} {"jan feb mrt apr mei jun jul aug sep okt nov dec".split()[d.month-1]}'
+def label(d):return f'{"maandag dinsdag woensdag donderdag vrijdag zaterdag zondag".split()[d.weekday()]} {d.day} {"januari februari maart april mei juni juli augustus september oktober november december".split()[d.month-1]}'
 def fmt(v):return f'{v:.1f}'.replace('.',',').removesuffix(',0')
 def valid(rows):
     result=[]
@@ -187,7 +187,7 @@ def forecast_scope(data,manifest):
     span=forecast_dates(data,manifest)
     if not span:return ''
     start,end=span
-    area='Randstad' if data.get('source')=='regional_fallback' else 'Houten'
+    area='Randstad' if data.get('source')=='regional_fallback' else 'Randstad (lokaal referentiepunt)'
     return f'Weerbericht {area}: {label(start)} t/m {label(end)}.'
 
 def editorial_weather_text(text,data,manifest):
@@ -209,6 +209,9 @@ def editorial_weather_text(text,data,manifest):
                     text=re.sub(r'Er kan dan circa \d+ mm regen vallen\.',f'De pluimen wijzen dan op {amount} neerslag (P20–P80, afgerond).',text,count=1)
     # Fix the known regional generator formulation without guessing dates.
     text=re.sub(r'\bis het kans op buien\b','kunnen buien vallen',text)
+    months=dict(zip('jan feb mrt apr mei jun jul aug sep okt nov dec'.split(),'januari februari maart april mei juni juli augustus september oktober november december'.split()))
+    months['sept']='september'
+    text=re.sub(r'\b(\d{1,2})\s+(jan|feb|mrt|apr|mei|jun|jul|aug|sept|sep|okt|nov|dec)\b',lambda m:m[1]+' '+months[m[2].lower()],text,flags=re.I)
     return polish_weather_text(text)
 
 def regional_outlook(data,manifest):

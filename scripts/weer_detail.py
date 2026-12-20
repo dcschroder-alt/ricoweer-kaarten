@@ -5,7 +5,7 @@ import html, math, re
 
 TZ=ZoneInfo('Europe/Amsterdam')
 DAYS='ma di wo do vr za zo'.split()
-MONTHS='jan feb mrt apr mei jun jul aug sep okt nov dec'.split()
+MONTHS='januari februari maart april mei juni juli augustus september oktober november december'.split()
 MODEL_NAMES={'harmonie':'HARMONIE NL','icon_d2':'ICON-D2','arome':'AROME','icon':'ICON-EU','arpege':'ARPEGE',
              'ecmwf':'ECMWF IFS','gfs':'GFS','aifs':'ECMWF AIFS','gem':'GEM','ec_ens_p50':'ECMWF ENS P50','gefs_p50':'GEFS P50'}
 def num(x):
@@ -112,7 +112,7 @@ def render_dayparts(data):
         periods=[period_stats(rows,day,a,b) for a,b in [(0,6),(6,12),(12,18),(18,24)]]
         if any(periods):days.append((day,periods))
     if not days:return ''
-    out='<h2>Weer per dagdeel · Houten</h2>'
+    out='<h2>Weer per dagdeel · Randstad</h2><p><small>Lokale uurverwachting voor één referentiepunt in de Randstad.</small></p>'
     for day,ps in days:
         out+=f'<h3>{e(date_label(day))}</h3><figure class="wp-block-table"><table style="width:100%;border-collapse:separate;border-spacing:4px"><tbody>'
         cells=[daypart_cell(label,hours,st) for label,hours,st in zip(('Nacht','Ochtend','Middag','Avond'),('00–06','06–12','12–18','18–24'),ps)]
@@ -168,7 +168,7 @@ def render_models(data):
         if rain_pairs:
             _,day,_,_,r1,r2=max(rain_pairs,key=lambda t:abs(t[4]-t[5]))
             text+=f'<p><small>Grootste neerslagverschil EC/GFS: {e(date_label(day))} · {mm(r1)} / {mm(r2)}.</small></p>'
-    out='<h2>Modelmix en verschillen · Houten</h2>'+text
+    out='<h2>Modelmix en verschillen · Randstad</h2><p><small>Modelverwachtingen voor één lokaal referentiepunt in de Randstad.</small></p>'+text
     out+='<!-- wp:details -->\n<details class="wp-block-details"><summary>Bekijk alle modellen (maximaal 5 dagen)</summary>\n'
     out+='<p><small>Per dag: maximum/minimum en neerslagsom. * Wel data, maar niet opgenomen in de mix; — geen bruikbare dagdata. ENS P50 telt alleen mee voor temperatuur.</small></p>'
     out+='<figure class="wp-block-table is-style-stripes"><table style="font-size:0.85em"><thead><tr><th>Model</th>'+''.join('<th>'+e(date_label(d))+'</th>' for d in dates)+'</tr></thead><tbody>'
