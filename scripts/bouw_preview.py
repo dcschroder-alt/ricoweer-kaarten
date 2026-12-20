@@ -53,24 +53,33 @@ def regional_fallback(manifest):
     return dict(title=title, text=text, place='Randstad', model='mix',
                 source='regional_fallback', capturedAt=stamp.isoformat(),
                 manifestPublishedAt=manifest['publishedAt'], previousDays=[],
-                firstForecastDate=dates[0].isoformat())
+                firstForecastDate=dates[0].isoformat(),lastForecastDate=dates[1].isoformat())
 
 
-def text_html(data):
+def text_html(data, manifest=None):
+    """Same editorial presentation for preview and WordPress; raw data stays intact."""
     e=html.escape
-    stamp=datetime.fromisoformat(data['capturedAt']).astimezone(TZ)
-    updated=f'Bijgewerkt op {DAYS[stamp.weekday()]} {stamp.day} {MONTHS[stamp.month-1]} om {stamp:%H:%M} uur.'
+    manifest=manifest or {}
+    captured=datetime.fromisoformat(data['capturedAt']).astimezone(TZ)
+    stamp=datetime.fromisoformat(manifest.get('publishedAt') or data['capturedAt']).astimezone(TZ)
+    if data.get('source')!='regional_fallback':
+        stamp=max(captured,stamp)
+    def short(dt):
+        return f'{"ma di wo do vr za zo".split()[dt.weekday()]} {dt.day} {"jan feb mrt apr mei jun jul aug sep okt nov dec".split()[dt.month-1]}, {dt:%H:%M}'
+    updated=f'Bijgewerkt: {short(stamp)}'
     note=''
     if data.get('source') == 'regional_fallback':
-        updated=updated.replace('Bijgewerkt op', 'Regionale modelscan van')
-        note='<p><small>De lokale apptekst is tijdelijk niet beschikbaar. Hieronder staat de actuele regionale verwachting voor de Randstad.</small></p>'
+        note='<p><small>'+e('Regionale modelscan: '+short(captured))+'. De lokale apptekst is tijdelijk niet beschikbaar. Hieronder staat de actuele regionale verwachting voor de Randstad.</small></p>'
     display_text=data['text']
+    scope=outlook=''
     try:
-        from weer_extra import polish_weather_text
-        display_text=polish_weather_text(display_text)
+        from weer_extra import editorial_weather_text, forecast_scope, regional_outlook
+        scope=forecast_scope(data,manifest)
+        display_text=editorial_weather_text(display_text,data,manifest)
+        outlook=regional_outlook(data,manifest)
     except Exception as exc:
-        print(f'::warning::Eindredactie overgeslagen: {type(exc).__name__}: {exc}',flush=True)
-    return '<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+note+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())
+        warn('Eindredactie overgeslagen',exc)
+    return '<p><strong>'+e(updated)+'</strong></p><h2>'+e(data['title'])+'</h2>'+note+(('<p><small>'+e(scope)+'</small></p>') if scope else '')+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())+outlook
 
 
 def png_size(blob):
@@ -217,14 +226,25 @@ async def main():
         await asyncio.wait_for(build_plume_pngs(out,manifest),timeout=30)
     except Exception as exc:
         warn('Korte pluimtermijnen niet beschikbaar; behoud 15-daagse',exc)
-    fragment=text_html(data)
+    fragment=text_html(data,manifest)
     try:
         from weer_extra import render_extra
         fragment+=render_extra(manifest,{'days':data['previousDays']})
     except Exception as exc:
         warn('Extra weerblokken overgeslagen',exc)
+    try:
+        from weer_detail import render_dayparts
+        fragment+=render_dayparts(data)
+    except Exception as exc:
+        warn('Dagdeelblok overgeslagen',exc)
     e=html.escape
     for key,title in [('overzicht','Randstad – 10 dagen in één oogopslag'),('pluimen','Ensemblepluimen'),('ec46','EC46')]:
+        if key=='pluimen':
+            try:
+                from weer_detail import render_models
+                fragment+=render_models(data)
+            except Exception as exc:
+                warn('Modelvergelijking overgeslagen',exc)
         name=manifest.get('assets',{}).get(key)
         if key=='pluimen' and (out/'pluimvarianten.json').exists():
             try:

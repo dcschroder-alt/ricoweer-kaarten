@@ -138,6 +138,146 @@ def polish_weather_text(text):
     return wind_pattern.sub(wind,temp_pattern.sub(temperature,clause_pattern.sub(
         lambda m:next_variant(m.group(),substitutions[m.group()]),text)))
 
+def finite(v):
+    return type(v) in (int,float) and math.isfinite(v)
+
+def quantiles(row,key):
+    vals=row.get(key) if isinstance(row,dict) else None
+    if not isinstance(vals,(list,tuple)) or len(vals)!=3 or not all(finite(v) for v in vals):
+        return None
+    if not vals[0]<=vals[1]<=vals[2] or (key in ('rain','sun') and vals[0]<0):
+        return None
+    if key=='sun' and vals[2]>24:return None
+    return vals
+
+def ensemble_by_date(manifest):
+    result={}
+    for row in manifest.get('ensembleDays',[]):
+        try:
+            if row.get('sources'):
+                result[date.fromisoformat(row['date'])]=row
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+    return result
+
+def rain_display(value,lead,ensemble=None,*,allow_band=True):
+    """From day six onward, report rounded ensemble bands or coarse dagmix."""
+    if lead>=5 and allow_band:
+        band=quantiles(ensemble,'rain')
+        if band:
+            lo,hi=math.floor(band[0]),math.ceil(band[2])
+            if hi>lo:return f'{lo}–{hi} mm'
+            return '0 mm' if hi==0 else f'circa {hi} mm'
+    if not finite(value) or value<0:return '—'
+    if lead<5:return fmt(value)+' mm'
+    if value==0:return '0 mm'
+    if value<1:return 'minder dan 1 mm'
+    return f'circa {math.floor(value+.5)} mm'
+
+def forecast_dates(data,manifest):
+    try:
+        if data.get('source')=='regional_fallback':
+            start,end=(date.fromisoformat(manifest['weather'][k]) for k in ('firstDate','lastDate'))
+        else:
+            start,end=(date.fromisoformat(data[k]) for k in ('firstForecastDate','lastForecastDate'))
+        if not 0<=(end-start).days<=14:return None
+        return start,end
+    except (ValueError,TypeError,KeyError):return None
+
+def forecast_scope(data,manifest):
+    span=forecast_dates(data,manifest)
+    if not span:return ''
+    start,end=span
+    area='Randstad' if data.get('source')=='regional_fallback' else 'Houten'
+    return f'Weerbericht {area}: {label(start)} t/m {label(end)}.'
+
+def editorial_weather_text(text,data,manifest):
+    span=forecast_dates(data,manifest)
+    if span:
+        end=span[1]
+        # The app's "further ahead" sentence refers strictly to its own
+        # five/seven-day text, never to the entire 15-day ensemble horizon.
+        text=text.replace('Verder vooruit neemt de onzekerheid geleidelijk toe.',f'Tot en met {label(end)} neemt de onzekerheid geleidelijk toe.')
+        # Match the regional generator's first wet day precisely; never
+        # substitute Randstad ensemble values into Houten's local text.
+        if data.get('source')=='regional_fallback':
+            start=span[0]
+            wet=next((r for r in valid(manifest.get('days',[])) if start+timedelta(days=2)<=r['d']<=end and r['rain']>=3),None)
+            if wet and wet['rain']>=5 and (wet['d']-start).days>=5:
+                band=quantiles(ensemble_by_date(manifest).get(wet['d']),'rain')
+                if band:
+                    amount=rain_display(wet['rain'],(wet['d']-start).days,ensemble_by_date(manifest).get(wet['d']))
+                    text=re.sub(r'Er kan dan circa \d+ mm regen vallen\.',f'De pluimen wijzen dan op {amount} neerslag (P20–P80, afgerond).',text,count=1)
+    # Fix the known regional generator formulation without guessing dates.
+    text=re.sub(r'\bis het kans op buien\b','kunnen buien vallen',text)
+    return polish_weather_text(text)
+
+def regional_outlook(data,manifest):
+    """Derive a separate longer-range trend from the SAME regional cards."""
+    rows=valid(manifest.get('days',[]))
+    if not rows:return ''
+    span=forecast_dates(data,manifest)
+    if not span:return ''
+    end=span[1]
+    ensemble=ensemble_by_date(manifest)
+    mixed={r['d']:r['max'] for r in rows}
+    # Match the holiday cards: daily mix through day ten, ENS P50 afterwards.
+    for d,row in ensemble.items():
+        tx=quantiles(row,'tx')
+        if d>rows[-1]['d'] and tx:mixed[d]=tx[1]
+    christmas=[d for d in mixed if (d.month,d.day) in ((12,25),(12,26))]
+    turn=[d for d in sorted(mixed) if (d.month,d.day) in ((12,31),(1,1))]
+    if christmas and turn and max(turn)>end and min(turn)>max(christmas):
+        # No summer time-of-year assertion: compare forecast maxima only.
+        a=sum(mixed[d] for d in christmas)/len(christmas)
+        b=sum(mixed[d] for d in turn)/len(turn)
+        if abs(b-a)>=3:
+            direction='kouder' if b<a else 'zachter'
+            # "rond de jaarwisseling" only when this window is truly present.
+            return '<p><strong>Verder vooruit · Randstad:</strong> '+escape(f'Rond kerst circa {round(a)} graden overdag, rond de jaarwisseling mogelijk {direction}, met maxima rond {round(b)} graden. Deze langere termijn blijft onzeker.')+'</p>'
+    # Generic beyond-text change: compare at least two valid consecutive days
+    # at the end of the text and two immediately following days, not one outlier.
+    before=[end-timedelta(days=i) for i in (1,0)]
+    after=[end+timedelta(days=i) for i in (1,2)]
+    if not all(d in mixed for d in before+after):return ''
+    a=sum(mixed[d] for d in before)/2
+    b=sum(mixed[d] for d in after)/2
+    if abs(b-a)<3:return ''
+    direction='kouder' if b<a else 'zachter'
+    return '<p><strong>Verder vooruit · Randstad:</strong> '+escape(f'Vanaf {label(after[0])} mogelijk {direction}, met maxima rond {round(b)} graden. De verwachting kan nog veranderen.')+'</p>'
+
+def wind_info(r):
+    """The regional daily scan uses wind_speed_10m_max in km/u."""
+    v=r.get('windKmh')
+    if not finite(v) or not 0<=v<=250:return None
+    bft=next((i for i,x in enumerate((1,6,12,20,29,39,50,62,75,89,103,118)) if v<x),12)
+    # A regional daily temperature maximum and the daily wind maximum may
+    # occur at different times. This is explicitly an indication, not a
+    # genuine synchronized hourly apparent temperature.
+    t=r['max']
+    chill=13.12+.6215*t-11.37*v**.16+.3965*t*v**.16 if t<=10 and v>=4.8 else None
+    return v,bft,chill
+
+def outdoor_day(first):
+    eligible=[r for r in first if wind_info(r) is not None]
+    if not eligible:
+        r=min(first,key=lambda x:(x['rain']>=1,-x['sun'],x['rain']))
+        return f'🌳 Droogste/zonnigste kandidaat: {holiday(r["d"]) or label(r["d"])}. Windgegevens ontbreken; buitengeschiktheid niet beoordeeld.'
+    # Dryness, stronger wind and low wind-chill weigh against sunshine;
+    # rank only days with actual wind data. Don't call a wet or windy day ideal.
+    def score(r):
+        v,b,chill=wind_info(r)
+        feel=chill if chill is not None else r['max']
+        return r['sun']*2-min(r['rain'],30)*3-max(0,b-2)*3-max(0,8-feel)*.8
+    best=max(eligible,key=score)
+    v,b,chill=wind_info(best)
+    label_day=holiday(best['d']) or label(best['d'])
+    prefix='Gunstigste buitendag' if best['rain']<1 and b<=4 else 'Relatief beste buitendag'
+    text=f'🌳 {prefix}: {label_day}. {rain_display(best["rain"],0)} neerslag, {fmt(best["sun"])} uur zon; maximale windsnelheid circa {round(v)} km/u ({b} Bft).'
+    if chill is not None:text+=f' Windkou-indicatie circa {round(chill)}° (op basis van dagwaarden, geen uurlijkse gevoelstemperatuur).'
+    if len(eligible)<len(first):text+=' Alleen dagen met windinformatie vergeleken.'
+    return text
+
+
 def render_extra(manifest,previous=None):
     rows=valid(manifest.get('days',[])); out=[]
     if not rows:return ''
@@ -145,19 +285,8 @@ def render_extra(manifest,previous=None):
     def para(s):return '<p>'+escape(s)+'</p>'
     def dayname(r):
         return holiday(r['d']) or label(r['d'])
-    def dayline(r):
-        sun,rain=r['sun'],r['rain']
-        if sun>=6: weather='zijn er flinke zonnige perioden'
-        elif sun>=3: weather='wisselen zon en wolken elkaar af'
-        elif sun>=1: weather='is er veel bewolking, maar schijnt af en toe de zon'
-        else: weather='overheerst de bewolking'
-        if rain<=0.2: wet='Het blijft overwegend droog.'
-        elif rain<1: wet='Er kan wat neerslag vallen.'
-        elif 'shower' in str(r.get('type','')).lower(): wet='Er trekken ook buien over de regio.'
-        else: wet='Er valt van tijd tot tijd neerslag.'
-        return f"{dayname(r).capitalize()} {weather}. {wet} Het wordt ongeveer {round(r['max'])} graden, na een minimum van {round(r['min'])} graden."
     def uncertainty(days):
-        return para('De verwachting voor deze termijn is nog onzeker.') if any((r['d']-rows[0]['d']).days>=6 for r in days) else ''
+        return para('De verwachting voor deze termijn is nog onzeker.') if any((r['d']-rows[0]['d']).days>=5 for r in days) else ''
     def items(lines):return '<ul>'+''.join('<li>'+escape(s)+'</li>' for s in lines)+'</ul>'
     first=rows[:5]; signals=[]
     for key,threshold,desc in [('rain',10,'Veel neerslag mogelijk'),('max',30,'Tropische warmte mogelijk')]:
@@ -168,44 +297,53 @@ def render_extra(manifest,previous=None):
     for a,b in zip(first,first[1:]):
         if (b['d']-a['d']).days==1 and abs(b['max']-a['max'])>=4:signals.append(f"Omslag op {label(b['d'])}: van {round(a['max'])} naar {round(b['max'])} graden.");break
     if signals:out.append(section('Opvallend weer',items(signals)+para('Signalen uit de regionale dagverwachting, geen officiële waarschuwingen.')))
+    ensemble=ensemble_by_date(manifest)
     extended=[]
-    for r in manifest.get('ensembleDays',[]):
-        try:
-            d=date.fromisoformat(r['date'])
-            if d<=rows[-1]['d'] or not r.get('sources'):continue
-            tx=r['tx']; tn=r['tn']; rain=r['rain']; sun=r['sun']
-            if not all(isinstance(v,(int,float)) and math.isfinite(v) for v in tx+tn+rain+sun):continue
-            extended.append(dict(d=d,tx=tx,tn=tn,rain=rain,sun=sun,sources=r['sources']))
-        except (KeyError,TypeError,ValueError):continue
-    extended.sort(key=lambda r:r['d'])
-    def tile(r, ensemble=False):
-        tx,tn,rain,sun=(r['tx'][1],r['tn'][1],r['rain'][1],r['sun'][1]) if ensemble else (r['max'],r['min'],r['rain'],r['sun'])
-        icon='🌦️' if rain>=1 and sun>=2 else '🌧️' if rain>=1 else '☀️' if sun>=6 else '🌤️' if sun>=1 else '☁️'
+    for d,r in sorted(ensemble.items()):
+        tx,tn=quantiles(r,'tx'),quantiles(r,'tn')
+        if d<=rows[-1]['d'] or not tx or not tn:continue
+        extended.append(dict(d=d,tx=tx,tn=tn,rain=quantiles(r,'rain'),sun=quantiles(r,'sun'),sources=r['sources']))
+    def tile(r, ensemble_only=False):
+        if ensemble_only:
+            tx,tn=r['tx'][1],r['tn'][1]
+            rain=r['rain'][1] if r['rain'] else None
+            sun=r['sun'][1] if r['sun'] else None
+        else:tx,tn,rain,sun=r['max'],r['min'],r['rain'],r['sun']
+        lead=(r['d']-rows[0]['d']).days
+        icon='🌦️' if finite(rain) and rain>=1 and finite(sun) and sun>=2 else '🌧️' if finite(rain) and rain>=1 else '☀️' if finite(sun) and sun>=6 else '🌤️' if finite(sun) and sun>=1 else '☁️' if finite(sun) else '—'
         name=escape(dayname(r).capitalize())
-        spread=f'<br><small>Temperatuurindicatie {round(r["tx"][0])}–{round(r["tx"][2])}°</small>' if ensemble else ''
+        spread=f'<br><small>Temperatuurindicatie {round(r["tx"][0])}–{round(r["tx"][2])}°</small>' if ensemble_only else ''
+        wet=escape(rain_display(rain,lead,ensemble.get(r['d'])))
+        sunshine=fmt(sun)+' uur' if finite(sun) and lead<5 else (f'circa {round(sun)} uur' if finite(sun) and sun>=1 else 'minder dan 1 uur' if finite(sun) and sun>0 else '0 uur' if sun==0 else '—')
         return (f'<td style="text-align:center;vertical-align:top;padding:8px;background:#edf5fa;border:1px solid #cbdde7;width:50%">'
                 f'<strong>{name}</strong><br><span style="font-size:30px">{icon}</span><br>'
                 f'<strong style="color:#b81742;font-size:25px">{round(tx)}°</strong> '
-                f'<span style="color:#126b9e">{round(tn)}°</span><br>💧 {fmt(rain)} mm · ☀️ {fmt(sun)} uur{spread}</td>')
+                f'<span style="color:#126b9e">{round(tn)}°</span><br>💧 {wet} · ☀️ {sunshine}{spread}</td>')
     def cards(entries):
         return '<figure class="wp-block-table"><table style="width:100%;border-collapse:separate;border-spacing:4px"><tbody>'+''.join('<tr>'+''.join(tile(r,e) for r,e in entries[i:i+2])+'</tr>' for i in range(0,len(entries),2))+'</tbody></table></figure>'
     combined=[(r,False) for r in rows]+[(r,True) for r in extended]
     holidays=[(r,e) for r,e in combined if holiday(r['d'])]
     for title, entries in [('🎄 Kerstweer',[(r,e) for r,e in holidays if r['d'].month==12 and r['d'].day in (25,26)]),('🎆 Oud en nieuw',[(r,e) for r,e in holidays if (r['d'].month,r['d'].day) in ((12,31),(1,1))]),('Feestdagen',[(r,e) for r,e in holidays if (r['d'].month,r['d'].day) not in ((12,25),(12,26),(12,31),(1,1))])]:
-        if entries:out.append(section(title,cards(entries)+(para('Indicatieve verwachting; kan nog sterk veranderen.') if any(e for r,e in entries) else '')))
-    def wind(r):
-        v=r.get('windBft',r.get('wind_bft'))
-        return v if isinstance(v,(int,float)) and math.isfinite(v) and 0<=v<=12 else None
-    has_wind=all(wind(r) is not None for r in first)
-    best=min(first,key=lambda r:(r['rain']>=1, (wind(r)>=5) if has_wind else False,-r['sun'],r['rain'],wind(r) if has_wind else 0))
+        if entries:
+            uncertain=any((r['d']-rows[0]['d']).days>=5 for r,_ in entries)
+            note=para('Indicatieve verwachting; kan nog sterk veranderen. Neerslag: afgeronde ensembleband P20–P80 waar beschikbaar, anders een afgeronde dagmix.') if uncertain else ''
+            out.append(section(title,cards(entries)+note))
     sunny=max(rows,key=lambda r:r['sun']); warm=max(rows,key=lambda r:r['max']); wet=max(rows,key=lambda r:r['rain'])
-    out.append(section(f'Opvallend in de komende {len(rows)} dagen',items([f"☀️ Zonnigste dag: {dayname(sunny)}, met {fmt(sunny['sun'])} uur zon.",f"🌡️ Zachtste dag: {dayname(warm)}, met {round(warm['max'])} graden.",f"💧 Natste dag: {dayname(wet)}, met {fmt(wet['rain'])} mm neerslag.",f"🌳 Gunstige buitendag: {dayname(best)}. "+('Zon, neerslag en wind meegewogen.' if has_wind else 'Op basis van zon en neerslag; windgegevens ontbreken.')])+uncertainty([sunny,warm,wet])))
+    lead_wet=(wet['d']-rows[0]['d']).days
+    sunny_hours=fmt(sunny['sun']) if (sunny['d']-rows[0]['d']).days<5 else str(round(sunny['sun']))
+    out.append(section(f'Opvallend in de komende {len(rows)} dagen',items([f"☀️ Zonnigste dag volgens de dagmix: {dayname(sunny)}, met circa {sunny_hours} uur zon.",f"🌡️ Zachtste dag volgens de dagmix: {dayname(warm)}, met circa {round(warm['max'])} graden.",f"💧 Natste dag volgens de dagmix: {dayname(wet)}, met {rain_display(wet['rain'],lead_wet,ensemble.get(wet['d']))} neerslag.",outdoor_day(first)])+uncertainty([sunny,warm,wet])+(para('Neerslag vanaf dag 6: afgeronde ensembleband P20–P80 waar beschikbaar, anders een afgeronde dagmix.') if lead_wet>=5 else '')))
     old={r['d']:r for r in valid((previous or {}).get('days',[]))}; changes=[]
     for r in rows:
         p=old.get(r['d'])
         if not p:continue
         for k,lim,name,unit in [('max',2,'maximum','°C'),('rain',3,'neerslag','mm'),('sun',2,'zon','uur')]:
-            if abs(r[k]-p[k])>=lim:changes.append(f"{label(r['d'])}: {name} van {fmt(p[k])} naar {fmt(r[k])} {unit}.")
+            if abs(r[k]-p[k])>=lim:
+                if (r['d']-rows[0]['d']).days>=5:
+                    if k=='rain':
+                        changes.append(f"{label(r['d'])}: neerslagsignaal van {rain_display(p[k],5,allow_band=False)} naar {rain_display(r[k],5,allow_band=False)}.")
+                    else:
+                        changes.append(f"{label(r['d'])}: {name} van circa {round(p[k])} naar {round(r[k])} {unit}.")
+                else:changes.append(f"{label(r['d'])}: {name} van {fmt(p[k])} naar {fmt(r[k])} {unit}.")
     if old:out.append(section('Veranderingen sinds vorige publicatie',items(changes[:8]) if changes else para('Geen grote veranderingen op overlappende dagen.') if any(r['d'] in old for r in rows) else para('Geen overlappende dagen beschikbaar.')))
     confidence=[f"{label(r['d'])}: {r['confidence']}" for r in rows if r.get('confidence')]
     if confidence:out.append(section('Modelzekerheid',items(confidence)))

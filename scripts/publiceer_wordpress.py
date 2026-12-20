@@ -56,21 +56,8 @@ def content(data, manifest):
     for stamp, max_age in ((data['capturedAt'],14400 if fallback else 3600),(manifest['publishedAt'],3600)):
         age=(datetime.now(timezone.utc)-datetime.fromisoformat(stamp)).total_seconds()
         if not -60<=age<=max_age: raise ValueError('Publicatie niet recent')
-    stamp=datetime.fromisoformat(data['capturedAt']).astimezone(ZoneInfo('Europe/Amsterdam'))
-    days='maandag dinsdag woensdag donderdag vrijdag zaterdag zondag'.split()
-    months='januari februari maart april mei juni juli augustus september oktober november december'.split()
-    updated=f'Bijgewerkt op {days[stamp.weekday()]} {stamp.day} {months[stamp.month-1]} om {stamp:%H:%M} uur.'
-    note=''
-    if fallback:
-        updated=updated.replace('Bijgewerkt op','Regionale modelscan van')
-        note='<p><small>De lokale apptekst is tijdelijk niet beschikbaar. Hieronder staat de actuele regionale verwachting voor de Randstad.</small></p>'
-    display_text=data['text']
-    try:
-        from weer_extra import polish_weather_text
-        display_text=polish_weather_text(display_text)
-    except Exception as exc:
-        print(f'::warning::Eindredactie overgeslagen: {type(exc).__name__}: {exc}',flush=True)
-    out='<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+note+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())
+    from bouw_preview import text_html
+    out=text_html(data,manifest)
     try:
         from weer_extra import render_extra
         out+=render_extra(manifest,{'days':data.get('previousDays',[])})
@@ -80,7 +67,17 @@ def content(data, manifest):
     if assets.get('overzicht') != expected['overzicht']: raise ValueError('Tiendaags overzicht ontbreekt of manifest is verouderd')
     for k in ('pluimen','ec46'):
         if assets.get(k) != expected[k]: print(f'::warning::Optionele kaart {k} niet beschikbaar in actuele export')
+    try:
+        from weer_detail import render_dayparts
+        out+=render_dayparts(data)
+    except Exception as exc:
+        print(f'::warning::Dagdeelblok overgeslagen: {type(exc).__name__}: {exc}',flush=True)
     out+=figure(expected['overzicht'],'Randstad: 10 dagen in één oogopslag')
+    try:
+        from weer_detail import render_models
+        out+=render_models(data)
+    except Exception as exc:
+        print(f'::warning::Modelvergelijking overgeslagen: {type(exc).__name__}: {exc}',flush=True)
     # Sun charts are part of each plume image. Do not send visitors to GitHub.
     out+=plume_choice(assets)
     if assets.get('ec46') == expected['ec46']:

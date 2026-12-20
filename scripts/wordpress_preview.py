@@ -65,7 +65,7 @@ CAPTURE_TEXT_JS = r"""({firstDate, evening}) => {
   const stage = /dagen.*bijgewerkt/i.test(status.textContent.trim()) ? 'verfijnd' : 'basis';
   const read = () => ({title:title.textContent.trim(),text:body.textContent.trim(),
     place,model,appStatus:status.textContent.trim(),firstForecastDate:firstDate,
-    captureStage:stage});
+    lastForecastDate:rows.at(-1).date,captureStage:stage});
   if (typeof forecastStartDate !== 'function' ||
       typeof lastRows === 'undefined' || !Array.isArray(lastRows) ||
       typeof forecastHorizon !== 'function') {
@@ -108,7 +108,7 @@ CAPTURE_TEXT_JS = r"""({firstDate, evening}) => {
   }
   return {title:headline.trim(),text:text.trim(),place,model,
     appStatus:rows.length+' dagen · '+status.textContent.trim().replace(/^.*?bijgewerkt\s*/,'bijgewerkt '),
-    firstForecastDate:firstDate,captureStage:stage};
+    firstForecastDate:firstDate,lastForecastDate:rows.at(-1).date,captureStage:stage};
 }"""
 
 async def capture_page(page):
@@ -139,14 +139,103 @@ async def capture_page(page):
     return result
 
 
+# Optional, read-only snapshot of data the app already acquired. No
+# independent daily model calculations or assumptions about included models.
+APP_DETAILS_JS = r"""({firstDate})=>{
+  const out={dates:[],mix:[],models:[]};
+  const fin=v=>Number.isFinite(v)?v:null;
+  if(typeof lastRows==='undefined'||!Array.isArray(lastRows))return out;
+  const usable=lastRows.filter(r=>r.date>=firstDate).slice(0,5);
+  if(!usable.length||usable[0].date!==firstDate)return out;
+  out.dates=usable.map(r=>r.date);
+  out.mix=usable.map(r=>({date:r.date,max:fin(r.max),min:fin(r.min),rain:fin(r.precip),used:true}));
+  const keys=typeof CORE_MIX_MODELS!=='undefined'&&Array.isArray(CORE_MIX_MODELS)?CORE_MIX_MODELS:
+    [...new Set(usable.flatMap(r=>Array.isArray(r.modelKeys)?r.modelKeys:[]))];
+  const series=typeof lastMixData!=='undefined'&&lastMixData?lastMixData:{};
+  for(const key of keys){
+    const rows=Array.isArray(series[key])?series[key]:[];
+    const name=typeof MODELS!=='undefined'?MODELS[key]?.name||key:key;
+    const values=usable.map(r=>{
+      const v=rows.find(x=>x.date===r.date);
+      const used=Array.isArray(r.modelKeys)&&r.modelKeys.includes(key);
+      // Only a complete future day, or a day actually included by the app.
+      if(!v||(!used&&v.complete!==true))return {date:r.date,used:false,max:null,min:null,rain:null};
+      return {date:r.date,used,max:fin(v.max),min:fin(v.min),rain:fin(v.precip)};
+    });
+    out.models.push({key,name,values,kind:'deterministisch'});
+  }
+  const anchors=typeof lastEnsembleTempAnchors!=='undefined'&&lastEnsembleTempAnchors?lastEnsembleTempAnchors:{};
+  for(const [key,name] of [['ec_ens_p50','ECMWF ENS P50'],['gefs_p50','GEFS P50']]){
+    const values=usable.map(r=>{
+      const v=(Array.isArray(anchors[r.date])?anchors[r.date]:[]).find(a=>a.key===key);
+      const used=!!v&&Array.isArray(r.ensembleKeys)&&r.ensembleKeys.includes(key);
+      return {date:r.date,used,max:fin(v?.tx),min:fin(v?.tn),rain:null};
+    });
+    out.models.push({key,name,values,kind:'temperatuuranker'});
+  }
+  return out;
+}"""
+
+# The app's smart hourly source is Open-Meteo's local best-match forecast,
+# not the daily weighted modelmix. Never label it as that mix.
+APP_HOURLY_JS = r"""async ({dates})=>{
+  const selected=dates.slice(0,2),want=new Set(selected);
+  if(!want.size)return [];
+  const endDate=new Date(Date.parse(selected[selected.length-1]+'T12:00:00Z')+86400000).toISOString().slice(0,10);
+  const endTime=endDate+'T00:00';
+  let data=typeof smartHourlyCache==='undefined'?null:smartHourlyCache;
+  const valid=j=>j?.hourly?.time?.some(t=>want.has(String(t).slice(0,10)));
+  // Reuse existing hour data, or one bounded call via the app's own cache
+  // and rate-limit checks. A timeout only drops this optional section.
+  if(!valid(data)&&typeof fetchSmartHourly==='function'){
+    try{data=await Promise.race([fetchSmartHourly(),new Promise(resolve=>setTimeout(()=>resolve(null),5000))]);}
+    catch(e){return [];}
+  }
+  if(!valid(data))return [];
+  const h=data.hourly,keys=['temperature_2m','precipitation','cloud_cover','wind_speed_10m','wind_gusts_10m','wind_direction_10m'];
+  return h.time.flatMap((time,i)=>{
+    if(!want.has(String(time).slice(0,10))&&String(time).slice(0,16)!==endTime)return [];
+    return [{time:String(time),...Object.fromEntries(keys.map(k=>[k,Number.isFinite(h[k]?.[i])?h[k][i]:null]))}];
+  });
+}"""
+
+async def enrich_app_details(page, data):
+    try:
+        extra=await asyncio.wait_for(page.evaluate(APP_DETAILS_JS, {'firstDate':data['firstForecastDate']}),timeout=2)
+        if isinstance(extra,dict) and extra.get('dates'):
+            data['localDetails']=extra
+            print('Lokale modelvergelijking beschikbaar.',flush=True)
+    except Exception as exc:
+        print(f'::warning::Modelvergelijking overgeslagen: {type(exc).__name__}',flush=True)
+    try:
+        dates=data.get('localDetails',{}).get('dates',[])
+        if dates:
+            hour=await asyncio.wait_for(page.evaluate(APP_HOURLY_JS,{'dates':dates}),timeout=6)
+            if isinstance(hour,list) and hour:
+                data['localDetails']['hourly']=hour
+                print('Lokale dagdeelgegevens beschikbaar.',flush=True)
+    except Exception as exc:
+        print(f'::warning::Dagdeelgegevens overgeslagen: {type(exc).__name__}',flush=True)
+    return data
+
+
 async def capture(url):
     from playwright.async_api import async_playwright
+    started=asyncio.get_running_loop().time()
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         try:
             page = await browser.new_page(timezone_id='Europe/Amsterdam', locale='nl-NL')
             await page.goto(url, wait_until='domcontentloaded', timeout=45000)
-            return await capture_page(page)
+            data = await capture_page(page)
+            # Optional details must never exhaust the outer 215 s text budget.
+            budget=min(8,198-(asyncio.get_running_loop().time()-started))
+            if budget>0:
+                try:
+                    await asyncio.wait_for(enrich_app_details(page,data),timeout=budget)
+                except asyncio.TimeoutError:
+                    print('::warning::Optionele details afgebroken; apptekst behouden.',flush=True)
+            return data
         finally:
             await browser.close()
 
