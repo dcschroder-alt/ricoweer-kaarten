@@ -38,7 +38,13 @@ def content(data, manifest):
     if fallback:
         updated=updated.replace('Bijgewerkt op','Regionale modelscan van')
         note='<p><small>De lokale apptekst is tijdelijk niet beschikbaar. Hieronder staat de actuele regionale verwachting voor de Randstad.</small></p>'
-    out='<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+note+''.join('<p>'+e(x)+'</p>' for x in data['text'].splitlines() if x.strip())
+    display_text=data['text']
+    try:
+        from weer_extra import polish_weather_text
+        display_text=polish_weather_text(display_text)
+    except Exception as exc:
+        print(f'::warning::Eindredactie overgeslagen: {type(exc).__name__}: {exc}',flush=True)
+    out='<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+note+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())
     try:
         from weer_extra import render_extra
         out+=render_extra(manifest,{'days':data.get('previousDays',[])})
@@ -55,7 +61,7 @@ def content(data, manifest):
             out+=f'<p>{title}: tijdelijk niet beschikbaar.</p>'
             continue
         out+=f'<figure class="wp-block-image"><img src="{BASE}{expected[k]}" alt="{title}" style="max-width:100%;height:auto"></figure>'
-    return out+f'<p><a href="{BASE}voorbeeld.html">Bekijk alle interactieve pluimen en de volledige verwachting</a></p>'
+    return out
 
 def main():
     token=os.getenv('WP_TOKEN'); page=os.getenv('WP_PAGE_ID','')

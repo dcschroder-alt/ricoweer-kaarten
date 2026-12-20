@@ -57,7 +57,13 @@ def text_html(data):
     if data.get('source') == 'regional_fallback':
         updated=updated.replace('Bijgewerkt op', 'Regionale modelscan van')
         note='<p><small>De lokale apptekst is tijdelijk niet beschikbaar. Hieronder staat de actuele regionale verwachting voor de Randstad.</small></p>'
-    return '<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+note+''.join('<p>'+e(x)+'</p>' for x in data['text'].splitlines() if x.strip())
+    display_text=data['text']
+    try:
+        from weer_extra import polish_weather_text
+        display_text=polish_weather_text(display_text)
+    except Exception as exc:
+        print(f'::warning::Eindredactie overgeslagen: {type(exc).__name__}: {exc}',flush=True)
+    return '<h2>'+e(data['title'])+'</h2><p>'+e(updated)+'</p>'+note+''.join('<p>'+e(x)+'</p>' for x in display_text.splitlines() if x.strip())
 
 
 async def main():
