@@ -19,6 +19,40 @@ def text_start_date(now):
     return (local.date() + timedelta(days=int(local.hour >= 17))).isoformat()
 
 
+# The app renders a usable modelmix text synchronously BEFORE fetching
+# optional hourly/KNMI context. A stalled refinement must not block export.
+BASE_TEXT_READY_JS = r"""() => {
+  const title=document.querySelector('#weatherHeadline')?.textContent.trim() || '';
+  const text=document.querySelector('#weatherText')?.textContent.trim() || '';
+  const status=document.querySelector('#weatherTextUpdated')?.textContent.trim() || '';
+  return title.length>0 && text.length>80 &&
+    /(?:dagen.*bijgewerkt|weerbericht verfijnen)/i.test(status) &&
+    document.querySelector('#place')?.value.trim().toLowerCase()==='houten' &&
+    document.querySelector('#model')?.value==='mix' &&
+    typeof lastRows!=='undefined' && Array.isArray(lastRows) &&
+    lastRows.some(r=>Number.isFinite(r.max));
+}"""
+
+REFINED_TEXT_READY_JS = r"""() => {
+  const status=document.querySelector('#weatherTextUpdated')?.textContent.trim() || '';
+  return /dagen.*bijgewerkt/i.test(status);
+}"""
+
+# Some fresh sessions don't load the local forecast automatically. Use the
+# app's usual load button once, only when it is idle, never during a fetch.
+LOAD_NEEDED_JS = r"""() => {
+  const button=document.querySelector('#load');
+  const title=document.querySelector('#weatherHeadline')?.textContent.trim() || '';
+  const status=document.querySelector('#status')?.textContent.trim() || '';
+  const update=document.querySelector('#weatherTextUpdated')?.textContent.trim() || '';
+  if (!button || button.disabled || /ophalen|zoeken|laden|opbouwen|bezig|verfijnen/i.test(status+' '+title+' '+update)) return false;
+  return /^(?:nog geen weerbericht)?$/i.test(title) &&
+    document.querySelector('#place')?.value.trim().toLowerCase()==='houten' &&
+    document.querySelector('#model')?.value==='mix' &&
+    typeof lastRows!=='undefined' && Array.isArray(lastRows) && !lastRows.length;
+}"""
+
+
 # Only the private export browser is affected. Reuse the app's validated
 # daily rows, headline generator and refined weather text, rather than
 # editing words like "Vandaag" or shifting the browser clock.
@@ -28,8 +62,10 @@ CAPTURE_TEXT_JS = r"""({firstDate, evening}) => {
   const status = document.querySelector('#weatherTextUpdated');
   const place = document.querySelector('#place').value;
   const model = document.querySelector('#model').value;
+  const stage = /dagen.*bijgewerkt/i.test(status.textContent.trim()) ? 'verfijnd' : 'basis';
   const read = () => ({title:title.textContent.trim(),text:body.textContent.trim(),
-    place,model,appStatus:status.textContent.trim(),firstForecastDate:firstDate});
+    place,model,appStatus:status.textContent.trim(),firstForecastDate:firstDate,
+    captureStage:stage});
   if (typeof forecastStartDate !== 'function' ||
       typeof lastRows === 'undefined' || !Array.isArray(lastRows) ||
       typeof forecastHorizon !== 'function') {
@@ -39,9 +75,15 @@ CAPTURE_TEXT_JS = r"""({firstDate, evening}) => {
   if (!rows.length || rows[0].date !== firstDate || !Number.isFinite(rows[0].max)) {
     throw Error('Actuele startdag ontbreekt in de lokale modelmix: '+firstDate);
   }
-  // In the morning retain exactly the original rendered app text if it
-  // is already written for the intended start date.
-  if (!evening && forecastStartDate() === firstDate) return read();
+  // Keep the text actually displayed in the app if its first day is
+  // already correct, even if background enhancement is still pending.
+  // Between 17:00 and 18:00 the older app may still start today; rebuild
+  // from real tomorrow rows instead of accepting or renaming today's text.
+  const lead = typeof relativeForecastLead === 'function' ? relativeForecastLead(firstDate) : null;
+  if (forecastStartDate()===firstDate && lead &&
+      body.textContent.trim().toLowerCase().startsWith(lead.toLowerCase()+' ')) {
+    return read();
+  }
   if (typeof buildMultiDayWeatherText !== 'function' ||
       typeof buildWeatherHeadline !== 'function') {
     throw Error('Weertekstgenerator ontbreekt');
@@ -66,8 +108,36 @@ CAPTURE_TEXT_JS = r"""({firstDate, evening}) => {
   }
   return {title:headline.trim(),text:text.trim(),place,model,
     appStatus:rows.length+' dagen · '+status.textContent.trim().replace(/^.*?bijgewerkt\s*/,'bijgewerkt '),
-    firstForecastDate:firstDate};
+    firstForecastDate:firstDate,captureStage:stage};
 }"""
+
+async def capture_page(page):
+    from playwright.async_api import TimeoutError as PlaywrightTimeout
+    # Short startup grace. If auto-load was not started, request the core
+    # modelmix through the app UI, not via a second model-data endpoint.
+    try:
+        await page.wait_for_function(BASE_TEXT_READY_JS, timeout=10000)
+    except PlaywrightTimeout:
+        if await page.evaluate(LOAD_NEEDED_JS):
+            print('Lokale app staat stil; start Gegevens ophalen eenmalig.', flush=True)
+            await page.locator('#load').click(timeout=5000)
+        await page.wait_for_function(BASE_TEXT_READY_JS, timeout=105000)
+    print('Lokale basisweertekst is beschikbaar.', flush=True)
+    # Give the refinement a short chance, but keep the real local forecast
+    # when climate/hour context or another optional app feature hangs.
+    try:
+        await page.wait_for_function(REFINED_TEXT_READY_JS, timeout=20000)
+    except PlaywrightTimeout:
+        print('Extra appverfijning nog bezig; gebruik lokale basisweertekst.', flush=True)
+    # Verify again, since the app can refresh its data asynchronously.
+    await page.wait_for_function(BASE_TEXT_READY_JS, timeout=3000)
+    now = datetime.now(TZ)
+    result = await page.evaluate(CAPTURE_TEXT_JS, {
+        'firstDate': text_start_date(now), 'evening': now.hour >= 17,
+    })
+    print(f"Lokale weertekst: {result.get('captureStage')} · vanaf {result.get('firstForecastDate')}", flush=True)
+    return result
+
 
 async def capture(url):
     from playwright.async_api import async_playwright
@@ -75,17 +145,8 @@ async def capture(url):
         browser = await p.chromium.launch()
         try:
             page = await browser.new_page(timezone_id='Europe/Amsterdam', locale='nl-NL')
-            await page.goto(url, wait_until='domcontentloaded', timeout=60000)
-            await page.wait_for_function('''() => {
-              const u=document.querySelector('#weatherTextUpdated');
-              const b=document.querySelector('#weatherText');
-              return u && /dagen.*bijgewerkt/.test(u.textContent) && b && b.textContent.trim().length>80;
-            }''', timeout=240000)
-            now = datetime.now(TZ)
-            first_date = text_start_date(now)
-            return await page.evaluate(CAPTURE_TEXT_JS, {
-                'firstDate': first_date, 'evening': now.hour >= 17,
-            })
+            await page.goto(url, wait_until='domcontentloaded', timeout=45000)
+            return await capture_page(page)
         finally:
             await browser.close()
 
