@@ -26,6 +26,11 @@ def write_json(path, data):
     tmp.replace(path)
 
 
+def text_start_date(now):
+    local = now.astimezone(TZ)
+    return (local.date() + timedelta(days=int(local.hour >= 17))).isoformat()
+
+
 def regional_fallback(manifest):
     """Use only the regional text from this run's validated model scan."""
     w = manifest['weather']
@@ -38,7 +43,7 @@ def regional_fallback(manifest):
     if not -60 <= (now - published).total_seconds() <= 3600:
         raise ValueError('Manifest niet recent')
     dates = [datetime.fromisoformat(w[k]).date() for k in ('firstDate', 'lastDate')]
-    if dates[0] not in (now.date(), now.date() + timedelta(days=1)) or dates[1] - dates[0] != timedelta(days=6):
+    if dates[0].isoformat() != text_start_date(now) or dates[1] - dates[0] != timedelta(days=6):
         raise ValueError('Regionale tekst heeft geen actuele zevendaagse termijn')
     title = w['title'].strip()
     paragraphs = w.get('paragraphs')
@@ -47,7 +52,8 @@ def regional_fallback(manifest):
         raise ValueError('Regionale tekst onvolledig')
     return dict(title=title, text=text, place='Randstad', model='mix',
                 source='regional_fallback', capturedAt=stamp.isoformat(),
-                manifestPublishedAt=manifest['publishedAt'], previousDays=[])
+                manifestPublishedAt=manifest['publishedAt'], previousDays=[],
+                firstForecastDate=dates[0].isoformat())
 
 
 def text_html(data):
@@ -173,7 +179,10 @@ async def main():
         captured=await asyncio.wait_for(capture(APP),timeout=215)
         if captured['place'].strip().casefold()!='houten' or captured['model']!='mix' or len(captured['text'].strip())<80 or not captured['title'].strip():
             raise ValueError('Apptekst niet bruikbaar')
-        captured['capturedAt']=datetime.now(TZ).isoformat()
+        now = datetime.now(TZ)
+        if captured.get('firstForecastDate') != text_start_date(now):
+            raise ValueError('Apptekst begint niet op de vereiste datum (omslag 17:00)')
+        captured['capturedAt']=now.isoformat()
         captured['manifestPublishedAt']=manifest['publishedAt']
         captured['source']='app'
         captured['previousDays']=[]
@@ -182,6 +191,15 @@ async def main():
         print('Originele Ricoweer-apptekst opgeslagen.',flush=True)
     except Exception as exc:
         warn('Apptekst niet beschikbaar; gebruik regionale reservetekst indien geldig',exc)
+    # A capture can straddle 17:00 (or midnight). Never reuse an earlier
+    # fallback whose first day is no longer the requested first day.
+    if data is not None and data.get('firstForecastDate') != text_start_date(datetime.now(TZ)):
+        data=None
+        try:
+            data=regional_fallback(manifest)
+            write_json(out/'apptekst.json',data)
+        except Exception as exc:
+            warn('Geen reservetekst voor gewijzigde startdatum',exc)
     if data is None:
         raise ValueError('Geen gevalideerde tekst beschikbaar; bestaande publicatie behouden')
     # Previous run comparisons are optional; nothing here may prevent JSON.
