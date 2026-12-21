@@ -23,6 +23,95 @@ def valid(rows):
             result.append(dict(r,d=d))
         except (KeyError,ValueError,TypeError):continue
     return sorted(result,key=lambda r:r['d'])
+def repair_weather_paragraphs(text):
+    """Repair known clashes between app weather labels and its detailed prose.
+
+    Preserve day names, amounts, temperature qualifications and uncertainty.
+    Do not infer new weather from a synonym or mix local and regional data.
+    """
+    single_shower=(
+        r'(?:Een enkele bui is mogelijk, maar een groot deel van de tijd blijft het droog'
+        r'|Een enkele bui is niet uitgesloten, al is het een groot deel van de tijd droog'
+        r'|Hoewel er soms een bui mogelijk is, blijft het een groot deel van de tijd droog)\.'
+    )
+    wet_label=r'(?:is het bewolkt met regen of buien|is het bewolkt en valt af en toe regen|is het regenachtig)'
+    # The detailed rain sentence is more specific than the generic weather
+    # label. If it says only a possible shower, don't announce rainy weather.
+    first_pair=re.compile(r'(?m)^([^\n.!?]+?) ('+wet_label+r')\.\s+'+single_shower)
+    def single(m):
+        lead,sky=m.groups()
+        if 'bewolkt' in sky:
+            return f'{lead} overheerst de bewolking. Het blijft grotendeels droog, al is een enkele bui mogelijk.'
+        return f'{lead} blijft het grotendeels droog, al is een enkele bui mogelijk.'
+    # The app occasionally appends "en blijft het droog" to a conflicting
+    # central weather label. Keep the more specific, explicit dry category.
+    dry_pair=re.compile(r'(?m)^([^\n.!?]+?) ('+wet_label+r') en (?:blijft het droog|het blijft droog)\.')
+    def dry(m):
+        lead,sky=m.groups()
+        return f'{lead} is het bewolkt en blijft het droog.' if 'bewolkt' in sky else f'{lead} blijft het droog.'
+    # Other detailed rain phrases: remove redundant broad precipitation
+    # wording, but retain the particular rain intensity/timing sentence.
+    detail=(r'Er kunnen enkele stevige buien vallen|Er zijn perioden met regen|'
+            r'Af en toe valt regen|Af en toe kan wat regen vallen|'
+            r'Lokaal kan wat lichte regen vallen|Soms kan er een bui of wat regen vallen')
+    cloudy_detail=re.compile(r'(?m)^([^\n.!?]+?) (?:is het bewolkt met regen of buien|is het bewolkt en valt af en toe regen)\.[ \t]+(?='+detail+r')')
+    text=first_pair.sub(single,text)
+    text=dry_pair.sub(dry,text)
+    text=cloudy_detail.sub(r'\1 is het bewolkt. ',text)
+
+    # A dry transition can be expressed in one natural daily forecast,
+    # rather than an ambiguous "rustiger" followed by a broken inversion.
+    text=re.sub(
+        r'(?m)^([^\n.!?]+?) wordt het weer rustiger\. +Hebben wolken vaak de overhand, al breekt de zon soms door en het blijft droog\.',
+        r'\1 overheerst de bewolking, maar af en toe breekt de zon door. Het blijft droog.',
+        text,flags=re.I)
+    # The app's transition generator removes a weekday prefix from a
+    # sentence. Restore normal subject-verb order only at sentence starts.
+    for pattern,replacement in (
+        (r'Hebben wolken vaak de overhand, al breekt de zon soms door', 'Wolken hebben vaak de overhand, maar af en toe breekt de zon door'),
+        (r'Hebben wolken vaak de overhand', 'Wolken hebben vaak de overhand'),
+        (r'Overheerst de bewolking', 'De bewolking overheerst'),
+        (r'Is het veelal bewolkt', 'Het is veelal bewolkt'),
+        (r'Gaat de zon vaak schuil', 'De zon gaat vaak schuil'),
+        (r'Krijgt de zon (geregeld )?veel ruimte', r'De zon krijgt \1veel ruimte'),
+        (r'Laat de zon zich geregeld zien', 'De zon laat zich geregeld zien'),
+        (r'Wisselen zon en wolken elkaar af', 'Zon en wolken wisselen elkaar af'),
+        (r'Is er veel bewolking', 'Er is veel bewolking'),
+        (r'Zijn er (flinke |geregeld |regelmatig )?(zonnige )?perioden', r'Er zijn \1\2perioden'),
+        (r'Neemt de buienkans toe', 'Er is kans op buien'),
+        (r'Is het overwegend droog', 'Het is overwegend droog'),
+    ):
+        # Keep the sentence separator outside the match so backreferences
+        # refer solely to the phrase's own optional captures.
+        text=re.sub(r'(?:(?<=^)|(?<=[.!?] ))'+pattern,replacement,text,flags=re.M|re.I)
+    # "neemt toe" was originally generated for every showery day, not
+    # necessarily an increase compared with the previous day.
+    text=re.sub(r'\bneemt de buienkans toe\b','is er kans op buien',text)
+    text=text.replace('door en het blijft droog.','door. Het blijft droog.')
+    text=text.replace('door en neerslag blijft uit.','door. Het blijft droog.')
+    text=text.replace('In de modelberekeningen duikt vaker een signaal voor buien of regen op.','Regen of buien blijven mogelijk.')
+    text=re.sub(r'\bMet ongeveer (-?\d+(?:[,.]\d+)?) graden is het normaal\.',r'Met ongeveer \1 graden is het normaal voor de tijd van het jaar.',text)
+    text=re.sub(r'\bMet ongeveer (-?\d+(?:[,.]\d+)?) graden is het (vrij zacht|zeer zacht|zacht|vrij warm|zeer warm|warm|vrij koud|zeer koud|koud|zeer koel|koel)\.',r'Met ongeveer \1 graden is het \2 voor de tijd van het jaar.',text)
+
+    # Compare only unambiguous directly preceding paragraph temperatures.
+    # A stable tail does not imply stability compared with the earlier days.
+    paragraphs=text.split('\n')
+    previous=None
+    for i,para in enumerate(paragraphs):
+        if not para.strip():continue
+        def tail(m):
+            t=int(m[1])
+            if previous is not None and previous-t>=3:
+                return f'Het lijkt dan af te koelen tot maxima rond {t} graden.'
+            if previous is not None and t-previous>=3:
+                return f'Het lijkt dan zachter te worden, met maxima rond {t} graden.'
+            return f'Voor deze laatste dagen liggen de maxima waarschijnlijk rond {t} graden.'
+        para=re.sub(r'De temperatuur verandert waarschijnlijk weinig en ligt overdag rond (-?\d+) graden\.',tail,para)
+        matches=re.findall(r'(?:Met ongeveer|Met zo.n|Het wordt rond|De maxima liggen rond|Het kwik komt rond|Overdag wordt het ongeveer|De temperatuur bereikt ongeveer) (-?\d+) graden',para)
+        previous=int(matches[-1]) if len(matches)==1 else None
+        paragraphs[i]=para
+    return '\n'.join(paragraphs)
+
 def polish_weather_text(text):
     """Eindredactie voor publicatie: uitsluitend taal, geen nieuwe weersfeiten.
 
@@ -30,6 +119,7 @@ def polish_weather_text(text):
     bekende, volledige formuleringen uit de Ricoweer-tekstgenerator.
     Varianten rouleren binnen één bericht; identieke input geeft identieke output.
     """
+    text=repair_weather_paragraphs(text)
     used = {}
 
     def next_variant(key, variants):
@@ -89,7 +179,7 @@ def polish_weather_text(text):
             'Hoe verder we vooruitkijken, hoe onzekerder de verwachting wordt.',
         )),
         ('De modellen laten vaker een signaal voor buien of regen zien.', (
-            'In de modelberekeningen duikt vaker een signaal voor buien of regen op.',
+            'Regen of buien blijven mogelijk.',
         )),
         ('en het blijft droog.', (
             'en het blijft droog.', 'en neerslag blijft uit.',
@@ -196,7 +286,7 @@ def editorial_weather_text(text,data,manifest):
         end=span[1]
         # The app's "further ahead" sentence refers strictly to its own
         # five/seven-day text, never to the entire 15-day ensemble horizon.
-        text=text.replace('Verder vooruit neemt de onzekerheid geleidelijk toe.',f'Tot en met {label(end)} neemt de onzekerheid geleidelijk toe.')
+        text=text.replace('Verder vooruit neemt de onzekerheid geleidelijk toe.',f'Voor de laatste dagen, tot en met {label(end)}, wordt de verwachting onzekerder.')
         # Match the regional generator's first wet day precisely; never
         # substitute Randstad ensemble values into Houten's local text.
         if data.get('source')=='regional_fallback':
@@ -236,7 +326,8 @@ def regional_outlook(data,manifest):
         if abs(b-a)>=3:
             direction='kouder' if b<a else 'zachter'
             # "rond de jaarwisseling" only when this window is truly present.
-            return '<p><strong>Verder vooruit · Randstad:</strong> '+escape(f'Rond kerst circa {round(a)} graden overdag, rond de jaarwisseling mogelijk {direction}, met maxima rond {round(b)} graden. Deze langere termijn blijft onzeker.')+'</p>'
+            change='afkoelen' if direction=='kouder' else 'zachter worden'
+            return '<p><strong>Verder vooruit · Randstad:</strong> '+escape(f'Richting de jaarwisseling kan het {change}: van ongeveer {round(a)} graden met kerst naar maxima rond {round(b)} graden. Op deze termijn is de verwachting nog onzeker.')+'</p>'
     # Generic beyond-text change: compare at least two valid consecutive days
     # at the end of the text and two immediately following days, not one outlier.
     before=[end-timedelta(days=i) for i in (1,0)]
