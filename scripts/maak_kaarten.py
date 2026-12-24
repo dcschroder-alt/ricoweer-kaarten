@@ -1114,6 +1114,25 @@ async def make_images() -> None:
     return card;
   };
   const fullDates=dates.slice(); const variants={};
+  // Samenvatting voor scripts/pluimen.py; dezelfde leden en berekening als hierboven.
+  let plumeData=null;
+  try{
+    const per=fn=>Object.fromEntries(fullDates.map(d=>[d,fn(d)]));
+    const windStats=field=>d=>{
+      const s=windAvailable.map(m=>(m.days[d]?.[field]||[]).filter(Number.isFinite)).filter(v=>v.length>=5).map(v=>[.2,.5,.8].map(q=>quantile(v,q)));
+      return s.length?s[0].map((_,i)=>s.reduce((t,a)=>t+a[i],0)/s.length):null;
+    };
+    const gustChance=d=>{
+      const a=windAvailable.map(m=>(m.days[d]?.gust||[]).filter(Number.isFinite)).filter(v=>v.length>=5).map(v=>100*v.filter(x=>x>=75).length/v.length);
+      return a.length?a.reduce((t,v)=>t+v,0)/a.length:null;
+    };
+    const chance=(field,test)=>per(d=>percentage(field,test,d));
+    plumeData={dagen:fullDates,tx:per(d=>tempStats(d,'tx')),tn:per(d=>tempStats(d,'tn')),rain:per(d=>tempStats(d,'rain')),sun:per(d=>tempStats(d,'sun')),
+      wind:per(windStats('wind')),gust:per(windStats('gust')),daglengte:per(displayedDaylight),
+      kans:{r1:chance('rain',x=>x>=1),r3:chance('rain',x=>x>=3),r10:chance('rain',x=>x>=10),s40:chance('sunPercent',x=>x>=40),s60:chance('sunPercent',x=>x>=60),s80:chance('sunPercent',x=>x>=80),
+        vorst:chance('tn',x=>x<0),ijs:chance('tx',x=>x<0),sneeuw:chance('snow',x=>x>=.1),dek:chance('snowDepth',x=>x>=1),t20:chance('tx',x=>x>=20),t25:chance('tx',x=>x>=25),t30:chance('tx',x=>x>=30),g75:per(gustChance)},
+      bronnen:available.map(m=>modelName(m.model)),opgehaald:available.length?fetchedAt:null};
+  }catch(err){console.warn('Pluimdata niet beschikbaar',String(err));}
   for(const horizon of [5,6,7,10,15]){
   dates=fullDates.slice(0,horizon);
   const section=document.createElement('section'); section.id='ricoExportRandstadPlumes';
@@ -1513,7 +1532,7 @@ async def make_images() -> None:
   }
   dates=fullDates;
   const extendedDays=dates.map(date=>({date,tx:tempStats(date,'tx'),tn:tempStats(date,'tn'),rain:tempStats(date,'rain'),sun:tempStats(date,'sun'),sources:available.filter(m=>(m.days[date]?.tx||[]).length>=5).map(m=>modelName(m.model))}));
-  return {extendedDays,variants,available:available.map(m=>m.model),plots:charts.map(c=>c.title),dateCount:dates.length,
+  return {plumeData,extendedDays,variants,available:available.map(m=>m.model),plots:charts.map(c=>c.title),dateCount:dates.length,
     sunMembers:available.map(m=>({model:m.model,days:Object.fromEntries(sunDates.map(d=>[d,m.days[d]?.sun||[]]))})),sunshineSources:sunModels.map(m=>m.model),sunChanceSources:sunChanceModels.map(m=>m.model),
     fetchedAt:available.length?fetchedAt:null,
     scanAt:Number(root.dataset.scanSavedAt)||null};
@@ -1521,6 +1540,9 @@ async def make_images() -> None:
 """)
                 extended_days=plume_info.pop('extendedDays',[])
                 variants=plume_info.pop('variants',{})
+                plume_data=plume_info.pop('plumeData',None)
+                if plume_data:
+                    (OUT/'pluimdata.json').write_text(json.dumps(plume_data,ensure_ascii=False),encoding='utf-8')
                 (OUT/'pluimvarianten.json').write_text(json.dumps(variants,ensure_ascii=False),encoding='utf-8')
                 sun_members=plume_info.pop('sunMembers',[])
                 (OUT/'zonleden.json').write_text(json.dumps({'models':sun_members,'fetchedAt':plume_info.get('fetchedAt')},ensure_ascii=False),encoding='utf-8')

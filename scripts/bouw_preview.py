@@ -235,6 +235,15 @@ async def main():
     except Exception as exc:
         warn('Korte pluimtermijnen niet beschikbaar; behoud 15-daagse',exc)
     try:
+        # Nieuwe, compacte pluimen uit dezelfde ensemblegegevens. Bij een fout
+        # blijven de afbeeldingen hierboven staan.
+        from pluimen import maak_pluimen
+        vernieuwd=await asyncio.wait_for(maak_pluimen(out,manifest),timeout=40)
+        write_json(out/'weerbericht.json',vernieuwd)
+        manifest.update(vernieuwd)
+    except Exception as exc:
+        warn('Nieuwe pluimen niet gemaakt; bestaande pluimen blijven',exc)
+    try:
         # De weerkaart uit de app, met dezelfde scan; geen nieuwe weerdata.
         from kaart_app import maak
         nieuw=await asyncio.wait_for(maak(out,manifest),timeout=55)
