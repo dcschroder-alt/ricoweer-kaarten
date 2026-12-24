@@ -82,7 +82,7 @@ jobs:
           test -s public/randstad-10dagen.png
           test -s public/index.html
       - name: Bouw aanvullende websitepreview
-        timeout-minutes: 5
+        timeout-minutes: 7
         run: python scripts/bouw_preview.py
         env:
           OUTPUT_DIR: public
