@@ -227,7 +227,25 @@ async def main():
             data['previousDays']=previous.get('days',[])
             write_json(out/'apptekst.json',data)
     except Exception as exc:
+        previous=None
         warn('Vorige publicatie niet beschikbaar',exc)
+    try:
+        # Kansen op sneeuw en windstoten uit de pluimen, voor de tekst.
+        pluim=json.loads((out/'pluimdata.json').read_text(encoding='utf-8'))
+        manifest['kansen']={'sneeuw':pluim['kans']['sneeuw'],'stoten':{d:v[1] for d,v in pluim['gust'].items() if v}}
+        write_json(out/'weerbericht.json',manifest)
+    except Exception as exc:
+        warn('Kansen voor de tekst niet beschikbaar',exc)
+    try:
+        # Eerdere verwachtingen en KNMI-metingen: verandering en controle.
+        from geschiedenis import bijwerken
+        verloop,kort=await asyncio.wait_for(asyncio.to_thread(bijwerken,manifest,BASE,previous),timeout=35)
+        (out/'geschiedenis.json').write_text(json.dumps(verloop,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
+        manifest['terugblik']=kort
+        write_json(out/'weerbericht.json',manifest)
+        print('Terugblik:',json.dumps(kort,ensure_ascii=False)[:600],flush=True)
+    except Exception as exc:
+        warn('Geschiedenis niet bijgewerkt',exc)
     try:
         # Keep a generous reserve inside the existing five-minute preview job.
         # If exporting variants times out, the original 15-day PNG remains.

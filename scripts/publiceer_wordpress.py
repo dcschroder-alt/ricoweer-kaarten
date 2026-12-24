@@ -122,7 +122,8 @@ def main():
     print('WordPress bijgewerkt')
     try:
         from weer_artikelen import publish_drafts
-        publish_drafts(request, f'https://public-api.wordpress.com/rest/v1.1/sites/{SITE}/posts', token, manifest)
+        from cijfers import gelijk as zelfde_cijfers
+        publish_drafts(request, f'https://public-api.wordpress.com/rest/v1.1/sites/{SITE}/posts', token, zelfde_cijfers(manifest))
     except Exception as exc:
         print('::warning::Weerconcepten niet voltooid: '+type(exc).__name__)
 if __name__=='__main__': main()

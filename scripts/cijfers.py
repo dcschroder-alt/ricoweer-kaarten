@@ -1,0 +1,240 @@
+"""Eén set dagcijfers voor de Randstad, met het weerbericht dat daarbij hoort.
+
+Dag 1-2:   de mix van weermodellen (zelfde scan als de kaarten).
+Dag 3-5:   het gemiddelde van die mix en de middelste pluimberekening.
+Vanaf dag 6: de middelste pluimberekening, met bandbreedte.
+Icoontjes, cijfers, lijstjes en tekst gebruiken allemaal deze set. Ontbreekt de
+pluim voor een dag, dan blijft de modelmix staan. Geen nieuwe weerdata.
+"""
+import math
+from datetime import date
+
+from weer_extra import ensemble_by_date, finite, holiday, quantiles, valid
+
+DAG = 'maandag dinsdag woensdag donderdag vrijdag zaterdag zondag'.split()
+MAAND = 'januari februari maart april mei juni juli augustus september oktober november december'.split()
+RICHTING = 'noorden noordoosten oosten zuidoosten zuiden zuidwesten westen noordwesten'.split()
+
+
+def heel(v):
+    return math.floor(v + .5)
+
+
+def daglengte(d, breedte=52.1):
+    n = d.timetuple().tm_yday
+    dec = math.radians(23.44 * math.sin(2 * math.pi * (n - 81) / 365))
+    phi, zenit = math.radians(breedte), math.radians(90.833)
+    c = (math.cos(zenit) - math.sin(phi) * math.sin(dec)) / (math.cos(phi) * math.cos(dec))
+    return 24 * math.acos(max(-1, min(1, c))) / math.pi
+
+
+def gelijk(manifest):
+    """Kopie van het manifest waarin 'days' de gezamenlijke dagcijfers bevat."""
+    rijen, ens, uit = valid(manifest.get('days', [])), ensemble_by_date(manifest), []
+    for r in rijen:
+        k = (r['d'] - rijen[0]['d']).days
+        n = {a: b for a, b in r.items() if a != 'd'}
+        if k >= 2:
+            for eigen, pluim in (('max', 'tx'), ('min', 'tn'), ('rain', 'rain'), ('sun', 'sun')):
+                q = quantiles(ens.get(r['d']), pluim)
+                if q:
+                    n[eigen] = q[1] if k >= 5 else (r[eigen] + q[1]) / 2
+            n['min'] = min(n['min'], n['max'])
+        uit.append(n)
+    return {**manifest, 'days': uit}
+
+
+def neerslag(rij, k, q=None):
+    """Zelfde afronding op elke plek van de pagina."""
+    if k >= 5 and q:
+        lo, hi = math.floor(q[0]), math.ceil(q[2])
+        return f'{lo}–{hi} mm' if hi > lo else 'droog' if hi == 0 else f'± {hi} mm'
+    v = rij['rain']
+    return 'droog' if v < .3 else '<1 mm' if v < .95 else f'± {heel(v)} mm'
+
+
+def lucht(rij, d):
+    f = rij['sun'] / daglengte(d)
+    return 0 if f <= .2 else 1 if f < .4 else 2 if f < .6 else 3 if f < .8 else 4
+
+
+def nat(rij):
+    """0 droog, 1 een enkele bui, 2 buien of regen, 3 een natte dag."""
+    v = rij['rain']
+    return 0 if v < .3 else 1 if v < .95 else 2 if v < 5 else 3
+
+
+def symbool(rij, d):
+    s, n = lucht(rij, d), nat(rij)
+    if n:
+        return '🌦️' if s >= (2 if n == 3 else 1) else '🌧️'
+    return ('☁️', '🌥️', '⛅', '🌤️', '☀️')[s]
+
+
+def naam(d, vandaag=None):
+    if d == vandaag:
+        return 'vandaag'
+    return holiday(d) or DAG[d.weekday()]
+
+
+def hoofd(t):
+    return t[:1].upper() + t[1:]
+
+
+def kwalificatie(t, normaal, d):
+    """Zelfde grenzen als de app."""
+    if not finite(normaal):
+        return ''
+    v = t - normaal
+    if 4 <= d.month <= 10:
+        return 'zeer warm' if v >= 8 else 'warm' if v >= 5 else 'vrij warm' if v >= 2 else '' if v > -2 else 'koel' if v > -5 else 'zeer koel'
+    return 'zeer zacht' if v >= 7 else 'zacht' if v >= 4 else 'vrij zacht' if v >= 1.5 else '' if v > -1.5 else 'vrij koud' if v > -4 else 'koud' if v > -7 else 'zeer koud'
+
+
+LUCHT = (('is het bewolkt', 'is het vrijwel de hele dag grijs'),
+         ('overheerst de bewolking, met af en toe wat zon', 'is er veel bewolking, al breekt de zon soms door'),
+         ('wisselen wolken en zon elkaar af', 'is er een mix van wolken en zon'),
+         ('schijnt de zon geregeld', 'is er flink wat ruimte voor de zon'),
+         ('is het zonnig', 'schijnt de zon volop'))
+
+
+class Schrijver:
+    """Wisselt formuleringen af; dezelfde cijfers geven altijd dezelfde tekst."""
+
+    def __init__(self, extra, kansen, vandaag):
+        self.extra, self.kansen, self.vandaag, self.teller, self.vorige, self.vorige_wind = extra, kansen, vandaag, {}, None, None
+
+    def kies(self, soort, opties):
+        i = self.teller.get(soort, 0)
+        self.teller[soort] = i + 1
+        return opties[i % len(opties)]
+
+    def kans(self, soort, d):
+        v = (self.kansen.get(soort) or {}).get(d.isoformat())
+        return v if finite(v) else 0
+
+    def weer(self, r, d):
+        s, n = lucht(r, d), nat(r)
+        zin = self.kies(f'l{s}', LUCHT[s])
+        sneeuw = self.kans('sneeuw', d) >= 40
+        if n == 0:
+            return zin + (' en blijft het droog.' if ',' not in zin else '. Het blijft droog.')
+        if n == 1:
+            return zin + '. ' + self.kies('n1', ('Er kan een enkele bui vallen, maar meestal is het droog.', 'Een buitje is mogelijk, al is het vaker droog dan nat.'))
+        hoeveel = f'ongeveer {heel(r["rain"])} mm'
+        if sneeuw:
+            return zin + f'. Er valt af en toe neerslag, samen {hoeveel}. Daarbij is ook sneeuw mogelijk.'
+        if s >= 2:
+            return zin + (f'. Daarnaast trekken er stevige buien over, goed voor {hoeveel}.' if n == 3 else
+                          '. ' + self.kies('b', (f'Tussendoor vallen ook buien, samen {hoeveel}.', f'Af en toe valt er een bui, met in totaal {hoeveel}.')))
+        return zin + (f'. Het is een natte dag met langere tijd regen, samen {hoeveel}.' if n == 3 else
+                      '. ' + self.kies('r', (f'Af en toe regent het, samen {hoeveel}.', f'Van tijd tot tijd valt er regen, in totaal {hoeveel}.')))
+
+    def warmte(self, r, d):
+        t, q = heel(r['max']), kwalificatie(heel(r['max']), (self.extra.get(d.isoformat()) or {}).get('normaal'), d)
+        zelfde, self.vorige = q == self.vorige, q
+        if q and not zelfde:
+            uit = self.kies('t', (f' Met ongeveer {t} graden is het {q} voor de tijd van het jaar.', f' Het wordt rond {t} graden, {q} voor de tijd van het jaar.'))
+        else:
+            uit = self.kies('u', (f' Het wordt rond {t} graden.', f' De temperatuur komt uit op ongeveer {t} graden.'))
+        m = heel(r['min'])
+        if m <= -1:
+            uit += f' Vroeg op de dag vriest het {"licht" if m > -5 else "matig" if m > -10 else "streng"}, rond {m} graden.'
+        elif m <= 0:
+            uit += ' Vroeg op de dag ligt de temperatuur rond het vriespunt.'
+        return uit
+
+    def wind(self, d, r):
+        e = self.extra.get(d.isoformat()) or {}
+        v, a, uit = e.get('wind'), e.get('dir'), ''
+        if finite(v) and v >= 12:
+            sterkte = 'matig' if v < 29 else 'vrij krachtig' if v < 39 else 'krachtig' if v < 50 else 'hard' if v < 62 else 'stormachtig'
+            hoek = f' uit het {RICHTING[round(a / 45) % 8]}' if finite(a) else ''
+            # Alleen noemen als de wind anders is dan de dag ervoor.
+            if self.vorige_wind != (sterkte, hoek):
+                uit = self.kies('w', (f' De wind waait {sterkte}{hoek}.', f' Er staat een {sterkte}e wind{hoek}.'))
+            self.vorige_wind = (sterkte, hoek)
+        stoot = self.kans('stoten', d)
+        if stoot >= 60:
+            uit += f' Er zijn zware windstoten mogelijk, rond {5 * round(stoot / 5)} km/u.' if stoot >= 75 else f' Er kunnen windstoten voorkomen rond {5 * round(stoot / 5)} km/u.'
+        if e.get('mist') is True:
+            uit += ' In de ochtend kan plaatselijk mist voorkomen.'
+        if finite(e.get('onweer')) and e['onweer'] >= .15 and nat(r):
+            uit += ' Er is ook kans op onweer.'
+        return uit
+
+    def dag(self, r, d):
+        return hoofd(naam(d, self.vandaag)) + ' ' + self.weer(r, d) + self.warmte(r, d) + self.wind(d, r)
+
+
+def samen(namen):
+    return namen[0] if len(namen) == 1 else ', '.join(namen[:-1]) + ' en ' + namen[-1]
+
+
+def verder(rijen, ens, vandaag):
+    """Dag 6-7: alleen grote lijnen, met bandbreedte."""
+    qs = [quantiles(ens.get(d), 'tx') for _, d in rijen]
+    tx = [heel(r['max']) for r, _ in rijen]
+    namen = samen([naam(d, vandaag) for _, d in rijen])
+    zin = f'Voor {namen} is de verwachting onzekerder. '
+    if all(qs):
+        lo, hi = heel(min(q[0] for q in qs)), heel(max(q[2] for q in qs))
+        zin += f'De maxima liggen waarschijnlijk tussen {lo} en {hi} graden. ' if hi > lo else f'Het wordt waarschijnlijk rond {lo} graden. '
+    else:
+        zin += f'Het wordt waarschijnlijk rond {tx[0]} graden. ' if min(tx) == max(tx) else f'De maxima liggen waarschijnlijk tussen {min(tx)} en {max(tx)} graden. '
+    n = [nat(r) for r, _ in rijen]
+    if min(n) >= 2:
+        zin += 'Er is een flinke kans op regen of buien.'
+    elif max(n) >= 2:
+        zin += f'De kans op regen of buien is het grootst op {naam(rijen[n.index(max(n))][1], vandaag)}.'
+    elif max(n) == 1:
+        zin += 'Een enkele bui is mogelijk.'
+    else:
+        zin += 'Het lijkt droog te blijven.'
+    if min(r['min'] for r, _ in rijen) < .5:
+        zin += ' In de nachten is vorst mogelijk.'
+    return zin
+
+
+def kop(rijen):
+    n, t = [nat(r) for r, _ in rijen], [r['max'] for r, _ in rijen]
+    begin, later = n[:2], n[2:]
+    droog1, nat2 = max(begin) <= 1, sum(x >= 2 for x in later)
+    verschil = sum(t[-2:]) / 2 - sum(t[:2]) / 2
+    warm = 4 <= rijen[0][1].month <= 10
+    temp = '' if abs(verschil) < 2.5 else ('kouder' if not warm else 'koeler') if verschil < 0 else 'warmer' if warm else 'zachter'
+    wissel = nat2 >= max(2, len(later) / 2)
+    if droog1 and wissel:
+        return 'Eerst vrij droog, daarna wisselvallig' + (f' en {temp}' if temp else '')
+    if not droog1 and not wissel:
+        return 'Eerst buien, later droger' + (f' en {temp}' if temp else '')
+    basis = 'Wisselvallig' if wissel else 'Overwegend droog'
+    return f'{basis} en geleidelijk {temp}' if temp else f'{basis} weer'
+
+
+def weerbericht(manifest, data):
+    """Titel en alinea's uit de gezamenlijke dagcijfers (manifest uit gelijk())."""
+    start = date.fromisoformat(data['firstForecastDate'])
+    rijen = [(r, r['d']) for r in valid(manifest.get('days', [])) if 0 <= (r['d'] - start).days < 7]
+    if len(rijen) < 6 or rijen[0][1] != start or (rijen[-1][1] - start).days != len(rijen) - 1:
+        raise ValueError('Te weinig aaneengesloten dagen')
+    extra = {x['date']: x for x in (data.get('localDetails') or {}).get('dagen', []) if isinstance(x, dict) and x.get('date')}
+    vandaag = date.fromisoformat(manifest['publishedAt'][:10])
+    s = Schrijver(extra, manifest.get('kansen') or {}, vandaag)
+    dicht = rijen[:5]
+    alineas = [s.dag(r, d) for r, d in dicht[:3]]
+    rest = dicht[3:]
+    if len(rest) == 2 and nat(rest[0][0]) == nat(rest[1][0]) and abs(lucht(*rest[0]) - lucht(*rest[1])) <= 1 and abs(rest[0][0]['max'] - rest[1][0]['max']) <= 2:
+        (a, da), (b, db) = rest
+        m = {k: (a[k] + b[k]) / 2 for k in ('max', 'min', 'rain', 'sun')}
+        n, l = nat(m), lucht(m, da)
+        zin = hoofd(samen([naam(da, vandaag), naam(db, vandaag)])) + ' ' + ('zijn bewolkte dagen' if l == 0 else 'hebben veel bewolking met soms wat zon' if l == 1 else 'brengen een mix van wolken en zon' if l == 2 else 'verlopen vrij zonnig')
+        zin += (' en droog. ' if l >= 3 else '. Het blijft droog. ') if n == 0 else '. Een enkele bui is mogelijk. ' if n == 1 else '. Op beide dagen vallen er buien. ' if n == 2 else '. Het zijn natte dagen. '
+        lo, hi = sorted((heel(a['max']), heel(b['max'])))
+        zin += f'De maxima liggen rond {lo} graden.' if lo == hi else f'De maxima liggen tussen {lo} en {hi} graden.'
+        alineas.append(zin + s.wind(da, m))
+    else:
+        alineas += [s.dag(r, d) for r, d in rest]
+    if rijen[5:]:
+        alineas.append(verder(rijen[5:], ensemble_by_date(manifest), vandaag))
+    return kop(rijen), alineas

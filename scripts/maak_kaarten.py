@@ -527,7 +527,7 @@ async def make_images() -> None:
                     const md=new Set(idx.map(i=>D.time[i].slice(5)));
                     const nrm=gem((climate||[]).filter(r=>r.year>=1996&&r.year<=2025&&md.has(r.date?.slice(5))&&Number.isFinite(r.tx)).map(r=>r.tx));
                     if(Number.isFinite(nrm))uit.normal=nrm;
-                    const pw=x.partialHorizon?null:pack.data.weekly?.temperature_2m_anomaly_gt0?.[x.i];
+                    const pw=x.partialHorizon&&!x.officieel?null:pack.data.weekly?.temperature_2m_anomaly_gt0?.[x.i];
                     if(typeof pw==='number'&&Number.isFinite(pw))uit.pWarm=pw; // al in procenten
                     const m=leden.map(k=>idx.map(i=>D[k][i]).filter(Number.isFinite)).filter(a=>a.length>=5).map(gem);
                     if(m.length>=30&&Number.isFinite(nrm)&&Number.isFinite(x.tA)){
@@ -540,6 +540,14 @@ async def make_images() -> None:
                   return uit;
                 };
                 const all=lr6BuildWeeks(pack.data,climate);
+                // Week 6: de bron levert soms ook hiervoor officiële weekcijfers. Gebruik die dan
+                // in plaats van de eigen berekening uit de dagwaarden.
+                for(const x of all){
+                  const W=pack.data.weekly,a=W?.temperature_2m_anomaly?.[x.i];
+                  if(x.partialHorizon&&W?.time?.[x.i]===x.start&&typeof a==='number'&&Number.isFinite(a)){
+                    x.tA=a;x.officieel=true;x.end=new Date(Date.parse(x.start+'T12:00:00Z')+6*86400000).toISOString().slice(0,10);
+                  }
+                }
                 const future=lr6DisplayWeeks(all).filter(x=>!x.partial);
                 const wetValue=x=>{
                   const i=x.i,raw=pack.data.weekly?.precipitation_anomaly_gt0?.[i];
