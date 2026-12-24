@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import html
 import json
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -111,7 +112,36 @@ CAPTURE_TEXT_JS = r"""({firstDate, evening}) => {
     firstForecastDate:firstDate,lastForecastDate:rows.at(-1).date,captureStage:stage};
 }"""
 
+# De landelijke scan (35 plaatsen, 8 modellen) is vlak hiervoor al gedaan voor
+# de kaarten en is niet nodig voor de tekst van Houten. Nogmaals ophalen vanaf
+# hetzelfde adres kan de limiet van Open-Meteo overschrijden.
+MULTI_LOCATION = re.compile(r'open-meteo\.com/.*[?&]latitude=[^&]*(?:,|%2C)', re.I)
+
+
+async def block_national_scan(page):
+    async def stop(route):
+        await route.abort()
+    await page.route(MULTI_LOCATION, stop)
+
+
 async def capture_page(page):
+    limited = []
+    page.on('response', lambda r: limited.append(r.url.split('?')[0]) if r.status == 429 else None)
+    try:
+        return await _capture_page(page)
+    except Exception:
+        try:
+            print('Diagnose app:', json.dumps(await page.evaluate(
+                "()=>({status:document.querySelector('#status')?.textContent||'',"
+                "kop:document.querySelector('#weatherHeadline')?.textContent||'',"
+                "tekst:document.querySelector('#weatherTextUpdated')?.textContent||''})"), ensure_ascii=False), flush=True)
+            print(f'Aantal antwoorden met limiet (HTTP 429): {len(limited)}', flush=True)
+        except Exception:
+            pass
+        raise
+
+
+async def _capture_page(page):
     from playwright.async_api import TimeoutError as PlaywrightTimeout
     # Short startup grace. If auto-load was not started, request the core
     # modelmix through the app UI, not via a second model-data endpoint.
@@ -226,6 +256,7 @@ async def capture(url):
         browser = await p.chromium.launch()
         try:
             page = await browser.new_page(timezone_id='Europe/Amsterdam', locale='nl-NL')
+            await block_national_scan(page)
             await page.goto(url, wait_until='domcontentloaded', timeout=45000)
             data = await capture_page(page)
             # Optional details must never exhaust the outer 215 s text budget.
