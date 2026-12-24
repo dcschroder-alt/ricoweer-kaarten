@@ -2,11 +2,11 @@ name: Ricoweer - kaarten voor WordPress
 
 on:
   workflow_dispatch:
-  # Niet op minuut 00: GitHub kan runs op het hele uur overslaan.
-  # Bij opslaan op main wordt de schedule opnieuw geregistreerd.
+  # GitHub slaat geplande runs vaak over of start ze veel later. Daarom elke
+  # 20 minuten een korte controle; scripts/moet_publiceren.py bevat de
+  # publicatiemomenten en haalt een gemist of mislukt moment alsnog in.
   schedule:
-    - cron: '7 1,5,6,8,9,12,16,17,18,20 * * *'
-      timezone: 'Europe/Amsterdam'
+    - cron: '7,27,47 * * * *'
 
 permissions:
   contents: read
@@ -19,8 +19,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  controle:
+    name: Controleer of publicatie nodig is
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      nodig: ${{ steps.check.outputs.nodig }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vergelijk met het laatste publicatiemoment
+        id: check
+        run: python3 scripts/moet_publiceren.py
+
   maak_kaarten:
     name: Maak en upload kaarten
+    needs: controle
+    if: ${{ needs.controle.outputs.nodig == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
