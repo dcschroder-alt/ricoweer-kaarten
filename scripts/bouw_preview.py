@@ -244,6 +244,12 @@ async def main():
     except Exception as exc:
         warn('Nieuwe pluimen niet gemaakt; bestaande pluimen blijven',exc)
     try:
+        # EC46 in dezelfde stijl; bij een fout blijft het bestaande beeld.
+        from ec46_beeld import maak_ec46
+        await asyncio.wait_for(maak_ec46(out,manifest),timeout=25)
+    except Exception as exc:
+        warn('Nieuw EC46-beeld niet gemaakt; bestaand beeld blijft',exc)
+    try:
         # De weerkaart uit de app, met dezelfde scan; geen nieuwe weerdata.
         from kaart_app import maak
         nieuw=await asyncio.wait_for(maak(out,manifest),timeout=55)

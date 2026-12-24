@@ -503,12 +503,48 @@ async def make_images() -> None:
                     result.climateError=String(e?.message||e);
                   }
                 }
+                // De laatste dag van de reeks heeft vaak nog geen waarde. De app las
+                // zo'n lege dag als 0 graden; laat die dag daarom hier weg.
+                const D=pack.data.daily;
+                if(D?.time?.length&&Array.isArray(D.temperature_2m_max)){
+                  const houd=D.time.map((_,i)=>D.temperature_2m_max[i]!==null&&D.temperature_2m_max[i]!==undefined);
+                  for(const k of Object.keys(D))if(Array.isArray(D[k])&&D[k].length===houd.length)D[k]=D[k].filter((_,i)=>houd[i]);
+                }
+                const gem=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
+                // De reeks zonder nummer is één losse berekening. Voor een week ver vooruit
+                // zegt dat weinig: gebruik het gemiddelde van alle berekeningen.
+                for(const b of ['temperature_2m_mean','temperature_2m_max','precipitation_sum','sunshine_duration','wind_speed_10m_mean','pressure_msl_mean']){
+                  const ks=Object.keys(D||{}).filter(k=>k.startsWith(b+'_member'));
+                  if(ks.length>=30&&Array.isArray(D[b]))D[b]=D[b].map((v,i)=>{const a=ks.map(k=>D[k][i]).filter(Number.isFinite);return a.length>=30?gem(a):v});
+                }
+                const leden=Object.keys(D||{}).filter(k=>/^temperature_2m_max_member\d+$/.test(k));
+                // Normaal weekmaximum (1996-2025) en de spreiding van de weekgemiddelden
+                // over de 50 berekeningen, rond normaal plus de EC46-afwijking gelegd.
+                const extra=x=>{
+                  const uit={normal:null,spread:null,pWarm:null};
+                  try{
+                    const idx=(D?.time||[]).map((t,i)=>[t,i]).filter(([t])=>t>=x.start&&t<=x.end).map(v=>v[1]);
+                    const md=new Set(idx.map(i=>D.time[i].slice(5)));
+                    const nrm=gem((climate||[]).filter(r=>r.year>=1996&&r.year<=2025&&md.has(r.date?.slice(5))&&Number.isFinite(r.tx)).map(r=>r.tx));
+                    if(Number.isFinite(nrm))uit.normal=nrm;
+                    const pw=x.partialHorizon?null:pack.data.weekly?.temperature_2m_anomaly_gt0?.[x.i];
+                    if(typeof pw==='number'&&Number.isFinite(pw))uit.pWarm=pw; // al in procenten
+                    const m=leden.map(k=>idx.map(i=>D[k][i]).filter(Number.isFinite)).filter(a=>a.length>=5).map(gem);
+                    if(m.length>=30&&Number.isFinite(nrm)&&Number.isFinite(x.tA)){
+                      const mid=gem(m),s=m.map(v=>v-mid+nrm+x.tA).sort((a,b)=>a-b);
+                      const q=p=>{const h=(s.length-1)*p,l=Math.floor(h);return s[l]+(h-l)*((s[l+1]??s[l])-s[l])};
+                      uit.spread=[.1,.25,.5,.75,.9].map(q);
+                      if(uit.pWarm===null)uit.pWarm=100*s.filter(v=>v>nrm).length/s.length;
+                    }
+                  }catch(e){}
+                  return uit;
+                };
                 const all=lr6BuildWeeks(pack.data,climate);
                 const future=lr6DisplayWeeks(all).filter(x=>!x.partial);
                 const wetValue=x=>{
                   const i=x.i,raw=pack.data.weekly?.precipitation_anomaly_gt0?.[i];
                   if(raw===null||raw===undefined||raw==='')return null;
-                  const v=Number(raw);return Number.isFinite(v)?(v<=1?v*100:v):null;
+                  const v=Number(raw);return Number.isFinite(v)?v:null; // bron levert al procenten
                 };
                 result.weeks=future.slice(1,6).map((x,i)=>({
                   week:i+2,
@@ -516,7 +552,7 @@ async def make_images() -> None:
                   anomaly:Number.isFinite(x.tA)?x.tA:null,
                   txMin:Number.isFinite(x.txMin)?x.txMin:null,
                   txMax:Number.isFinite(x.txMax)?x.txMax:null,
-                  wet:wetValue(x)
+                  wet:wetValue(x),...extra(x)
                 }));
                 if(!result.weeks.length)result.error='Geen bruikbare EC46-weken 2–6';
               }catch(e){result.error=String(e?.message||e)}
