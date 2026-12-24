@@ -1,0 +1,261 @@
+"""Indeling en opmaak van de weerberichtpagina. Geen nieuwe weerdata of berekeningen.
+
+WordPress.com Free staat geen eigen stylesheet toe; daarom alleen eenvoudige
+HTML-tabellen, uitklapblokken en inline stijlen die WordPress doorlaat.
+"""
+import math
+import re
+from datetime import date, datetime
+from html import escape
+
+from weer_extra import (ensemble_by_date, finite, holiday, label, outdoor_day,
+                        quantiles, rain_display, valid)
+
+BASE = 'https://dcschroder-alt.github.io/ricoweer-kaarten/'
+KORT = 'ma di wo do vr za zo'.split()
+ROOD, BLAUW, RAND, INKT, ZACHT = '#b81742', '#126b9e', '#d8cfc0', '#2f3a42', '#5f6468'
+FEEST = {'Eerste kerstdag': '1e kerst', 'Tweede kerstdag': '2e kerst', 'Oudejaarsdag': 'Oudjaar',
+         'Nieuwjaarsdag': 'Nieuwjaar', 'Koningsdag': 'Koningsdag', 'Eerste paasdag': '1e paasdag',
+         'Tweede paasdag': '2e paasdag', 'Hemelvaartsdag': 'Hemelvaart', 'Eerste pinksterdag': '1e pinkster',
+         'Tweede pinksterdag': '2e pinkster', 'Bevrijdingsdag': 'Bevrijding', 'Goede Vrijdag': 'Goede Vr.'}
+
+
+def daglengte(d, breedte=52.1):
+    n = d.timetuple().tm_yday
+    dec = math.radians(23.44 * math.sin(2 * math.pi * (n - 81) / 365))
+    phi, zenit = math.radians(breedte), math.radians(90.833)
+    c = (math.cos(zenit) - math.sin(phi) * math.sin(dec)) / (math.cos(phi) * math.cos(dec))
+    return 24 * math.acos(max(-1, min(1, c))) / math.pi
+
+
+def symbool(regen, zon, d):
+    """Zelfde vijfdeling als de app: aandeel zon van de daglengte."""
+    f = zon / daglengte(d) if finite(zon) else None
+    if finite(regen) and regen >= 5:
+        return '🌧️'
+    if finite(regen) and regen >= .3:
+        return '🌦️' if f is not None and f > .2 else '🌧️'
+    if f is None:
+        return '☁️'
+    return '☁️' if f <= .2 else '🌥️' if f < .4 else '⛅' if f < .6 else '🌤️' if f < .8 else '☀️'
+
+
+def klein(tekst):
+    return f'<p style="font-size:14px;line-height:1.5;color:{ZACHT}">{tekst}</p>'
+
+
+def tabel(rijen):
+    return ('<figure class="wp-block-table"><table style="width:100%;border-collapse:separate;border-spacing:4px;border:0"><tbody>'
+            + ''.join('<tr>' + ''.join(r) + '</tr>' for r in rijen) + '</tbody></table></figure>')
+
+
+def cel(inhoud, breedte, tekst=13, vulling='8px 2px'):
+    return (f'<td style="width:{breedte}%;padding:{vulling};text-align:center;vertical-align:top;background:#ffffff;'
+            f'border:1px solid {RAND};border-radius:8px;color:{INKT};font-size:{tekst}px;line-height:1.35">{inhoud}</td>')
+
+
+def dagstrook(manifest):
+    rijen = valid(manifest.get('days', []))[:10]
+    if not rijen:
+        return ''
+    ens, eerste, cellen = ensemble_by_date(manifest), rijen[0]['d'], []
+    for r in rijen:
+        d, h = r['d'], holiday(r['d'])
+        nat = rain_display(r['rain'], (d - eerste).days, ens.get(d)).replace('circa ', '± ').replace('minder dan ', '<')
+        onder = f'<br><span style="font-size:11px;color:{ZACHT}">{escape(FEEST.get(h, h))}</span>' if h else '<br><span style="font-size:11px">&nbsp;</span>'
+        cellen.append(cel(
+            f'<strong>{KORT[d.weekday()]} {d.day}</strong>{onder}<br><span style="font-size:26px;line-height:1.5">{symbool(r["rain"], r["sun"], d)}</span><br>'
+            f'<strong style="font-size:22px;color:{ROOD}">{round(r["max"])}°</strong><br>'
+            f'<strong style="font-size:16px;color:{BLAUW}">{round(r["min"])}°</strong><br>'
+            f'<span style="font-size:12px">{escape(nat)}</span>', 20))
+    uit = tabel([cellen[i:i + 5] + ['<td style="border:0"></td>'] * (5 - len(cellen[i:i + 5])) for i in range(0, len(cellen), 5)])
+    return uit + klein('Rood is het maximum, blauw het minimum. Dit zijn waarden voor de hele Randstad; het weerbericht hieronder kan een graad afwijken.')
+
+
+DAGWOORD = r'(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)'
+AANHEF = re.compile(r'^((?:Vandaag|Vanavond|Morgen|Overmorgen|(?:Eerste|Tweede) (?:kerst|paas|pinkster)dag|Oudejaarsdag|Nieuwjaarsdag|Koningsdag|Hemelvaartsdag|'
+                    + DAGWOORD + r')(?:(?:, | en | tot en met | t/m )' + DAGWOORD + r')*)\b', re.I)
+
+
+def bericht(titel, alineas):
+    uit = f'<h2>{escape(titel)}</h2>'
+    for a in alineas:
+        a = escape(a.strip())
+        if a:
+            uit += '<p>' + AANHEF.sub(r'<strong>\1</strong>', a, count=1) + '</p>'
+    return uit
+
+
+def beeld(bestand, alt):
+    return (f'<!-- wp:image {{"sizeSlug":"full","linkDestination":"none"}} -->\n<figure class="wp-block-image size-full">'
+            f'<img src="{BASE}{bestand}" alt="{escape(alt, quote=True)}" loading="lazy"/></figure>\n<!-- /wp:image -->\n')
+
+
+def uitklap(titel, inhoud, open_=False, groep=None):
+    attr = ' {"showContent":true}' if open_ else ''
+    naam = f' name="{groep}"' if groep else ''
+    return (f'<!-- wp:details{attr} -->\n<details class="wp-block-details"{naam}{" open" if open_ else ""}>'
+            f'<summary><strong>{escape(titel)}</strong></summary>\n{inhoud}</details>\n<!-- /wp:details -->\n')
+
+
+def kaarten(manifest):
+    assets, dagen = manifest.get('assets', {}), valid(manifest.get('days', []))
+    morgen = assets.get('kaart_morgen')
+    if not morgen:
+        return ''
+    namen = manifest.get('kaartDagen') or []
+    def naam(i, anders):
+        try:
+            return label(date.fromisoformat(namen[i])).capitalize()
+        except (IndexError, ValueError, TypeError):
+            return anders
+    uit = '<h2>Weerkaart van Nederland</h2>' + beeld(morgen, 'Weerkaart ' + naam(0, 'morgen'))
+    if assets.get('kaart_overmorgen'):
+        uit += uitklap(naam(1, 'Overmorgen'), beeld(assets['kaart_overmorgen'], 'Weerkaart ' + naam(1, 'overmorgen')))
+    return uit
+
+
+def dagdelen(data):
+    from weer_detail import details, period_stats, whole, mm
+    raw = details(data)
+    rows = raw.get('hourly') or []
+    if not isinstance(rows, list) or not rows:
+        return ''
+    uit = ''
+    for i, dag in enumerate(raw['dates'][:2]):
+        cellen = []
+        for naam, a, b in (('Nacht', 0, 6), ('Ochtend', 6, 12), ('Middag', 12, 18), ('Avond', 18, 24)):
+            s = period_stats(rows, dag, a, b)
+            if not s:
+                cellen.append(cel(f'<strong>{naam}</strong><br>—', 25))
+                continue
+            lo, hi = whole(s['lo']), whole(s['hi'])
+            icoon = '🌙' if naam == 'Avond' and s['icon'] in ('☀️', '🌤️', '⛅') and date.fromisoformat(dag).month in (10, 11, 12, 1, 2, 3) else s['icon']
+            wind = '—' if s['bft'] is None else f'{s["direction"]} {s["bft"]} Bft'.strip()
+            nat = 'droog' if s['rain'] is not None and s['rain'] < .05 else mm(s['rain'])
+            stoot = f'<br>stoten {whole(s["gust"])} km/u' if s['gust'] is not None and s['gust'] >= 45 else ''
+            cellen.append(cel(f'<strong>{naam}</strong><br><span style="font-size:26px;line-height:1.5">{icoon}</span><br>'
+                              f'<strong style="font-size:17px;white-space:nowrap">{lo if lo == hi else lo + "–" + hi}°</strong><br>{nat}<br>{escape(wind)}{stoot}', 25))
+        if any('—' not in c for c in cellen):
+            uit += f'<h3>{escape(label(date.fromisoformat(dag)).capitalize())}</h3>' + tabel([cellen])
+    return '<h2>Verloop van de dag</h2>' + uit if uit else ''
+
+
+def feestdagen(manifest):
+    rijen = valid(manifest.get('days', []))
+    if not rijen:
+        return ''
+    eerste, laatste, ens, tegels = rijen[0]['d'], rijen[-1]['d'], ensemble_by_date(manifest), []
+    # Feestdagen binnen tien dagen staan al in de strook bovenaan.
+    for d, r in sorted(ens.items()):
+        tx, tn = quantiles(r, 'tx'), quantiles(r, 'tn')
+        if d <= laatste or not holiday(d) or not tx or not tn:
+            continue
+        nat = rain_display(None, (d - eerste).days, r)
+        tegels.append(cel(f'<strong>{escape(holiday(d))}</strong><br><span style="color:{ZACHT}">{escape(label(d))}</span><br>'
+                          f'<strong style="font-size:19px;color:{ROOD}">{round(tx[0])} tot {round(tx[2])}°</strong><br>'
+                          f'<strong style="color:{BLAUW}">{round(tn[0])} tot {round(tn[2])}°</strong><br>{escape(nat)}', 50, 14))
+    return '<h2>Feestdagen in zicht</h2>' + tabel([tegels[i:i + 2] for i in range(0, len(tegels), 2)]) + klein('Dit is een eerste indicatie en kan nog flink veranderen.') if tegels else ''
+
+
+def uitschieters(manifest):
+    rijen = valid(manifest.get('days', []))[:10]
+    if len(rijen) < 3:
+        return ''
+    eerste, ens = rijen[0]['d'], ensemble_by_date(manifest)
+    naam = lambda r: (holiday(r['d']) or label(r['d'])).lower() if not holiday(r['d']) else holiday(r['d'])
+    zon, warm = max(rijen, key=lambda r: r['sun']), max(rijen, key=lambda r: r['max'])
+    koud, nat = min(rijen, key=lambda r: r['min']), max(rijen, key=lambda r: r['rain'])
+    regels = []
+    if zon['sun'] >= 1:
+        regels.append(f'☀️ <strong>Meeste zon:</strong> {escape(naam(zon))}, ongeveer {round(zon["sun"])} uur')
+    if round(warm['max']) - round(min(r['max'] for r in rijen)) >= 2:
+        regels.append(f'🌡️ <strong>Warmste dag:</strong> {escape(naam(warm))}, rond {round(warm["max"])}°')
+    if koud['min'] < 5:
+        regels.append(f'❄️ <strong>Koudste nacht:</strong> {escape(naam(koud))}, rond {round(koud["min"])}°')
+    if nat['rain'] >= 1:
+        regels.append(f'💧 <strong>Natste dag:</strong> {escape(naam(nat))}, {escape(rain_display(nat["rain"], (nat["d"] - eerste).days, ens.get(nat["d"])))}')
+    buiten = re.match(r'🌳 [^:]+: ([^.]+)\.', outdoor_day(rijen[:5]))
+    if buiten:
+        regels.append(f'🌳 <strong>Beste dag om naar buiten te gaan:</strong> {escape(buiten.group(1))}')
+    return '<h2>Wat valt op de komende tien dagen</h2><ul>' + ''.join(f'<li>{r}</li>' for r in regels) + '</ul>'
+
+
+def veranderingen(manifest, vorige):
+    oud, regels = {r['d']: r for r in valid(vorige or [])}, []
+    for r in valid(manifest.get('days', [])):
+        p = oud.get(r['d'])
+        if not p:
+            continue
+        if abs(r['max'] - p['max']) >= 2:
+            regels.append(f'<strong>{escape(label(r["d"]).capitalize())}:</strong> maximum van {round(p["max"])}° naar {round(r["max"])}°')
+        elif abs(r['rain'] - p['rain']) >= 3:
+            regels.append(f'<strong>{escape(label(r["d"]).capitalize())}:</strong> {"natter" if r["rain"] > p["rain"] else "droger"} dan eerder verwacht ({round(p["rain"])} naar {round(r["rain"])} mm)')
+    return '<h2>Veranderd sinds de vorige update</h2><ul>' + ''.join(f'<li>{x}</li>' for x in regels[:5]) + '</ul>' if regels else ''
+
+
+def verdieping(data, manifest):
+    assets, uit = manifest.get('assets', {}), ''
+    pluimen = [(n, f'pluimen-{n}dagen.png') for n in (5, 6, 7, 10) if assets.get(f'pluimen_{n}') == f'pluimen-{n}dagen.png']
+    if assets.get('pluimen') == 'pluimen.png':
+        pluimen.append((15, 'pluimen.png'))
+    for n, bestand in pluimen:
+        uit += uitklap(f'Pluimen en kansen: {n} dagen', beeld(bestand, f'Pluimen en kansen voor de Randstad, {n} dagen'), groep='ricoweer-pluimtermijn')
+    if assets.get('ec46') == 'ec46.png':
+        uit += uitklap('Zes weken vooruit (EC46)', beeld('ec46.png', 'Verwachting voor zes weken, EC46'))
+    try:
+        from weer_detail import render_models
+        modellen = render_models(data)
+        modellen = re.sub(r'<!-- /?wp:details[^>]*-->\n?|</?details[^>]*>\n?|<summary>.*?</summary>\n?|<h2>.*?</h2>', '', modellen, flags=re.S)
+        for a, b in (('Grootste TX-spreiding', 'Grootste verschil in maximumtemperatuur'), ('grootste TX-verschil', 'grootste verschil'), ('ECMWF IFS vs. GFS', 'ECMWF tegenover GFS')):
+            modellen = modellen.replace(a, b)
+        if modellen:
+            uit += uitklap('Alle weermodellen vergeleken', modellen)
+    except Exception as fout:
+        print(f'::warning::Modelvergelijking overgeslagen: {type(fout).__name__}', flush=True)
+    return ('<h2>Meer weten?</h2><p>Tik op een onderwerp om het te openen.</p>' + uit) if uit else ''
+
+
+def toelichting(data):
+    bron = ('Het geschreven weerbericht gaat over een referentiepunt in het midden van het land, vlak bij de Randstad.'
+            if data.get('source') == 'app' else 'Het geschreven weerbericht is gebaseerd op de regionale verwachting voor de Randstad.')
+    return uitklap('Over deze verwachting', f'<p>{bron} De cijfers komen uit een mix van weermodellen; het zijn geen metingen.</p>'
+                   '<p>Vanaf dag zes staat bij neerslag een bandbreedte, zoals 1–6 mm. Daar komt de middelste 60 procent van de berekeningen op uit.</p>'
+                   '<p>Weerdata: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Kaartondergrond: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers. '
+                   'Let bij gevaarlijk weer op de <a href="https://www.knmi.nl/nederland-nu/weer/waarschuwingen">waarschuwingen van het KNMI</a>.</p>')
+
+
+def pagina(data, manifest):
+    """Volledige inhoud; elk los onderdeel mag ontbreken, het weerbericht niet."""
+    from bouw_preview import TZ, text_html
+    basis = text_html(data, manifest)
+    bijgewerkt = re.search(r'Bijgewerkt: ([^<]+)', basis).group(1)
+    titel = re.search(r'<h2>(.*?)</h2>', basis, re.S).group(1)
+    na = basis.split('</h2>', 1)[1]
+    alineas = [re.sub(r'<[^>]+>', '', a) for a in re.findall(r'<p>(?!<small>|<strong>)(.*?)</p>', na, re.S)]
+    vooruit = re.search(r'<p><strong>Verder vooruit.*?</p>', na, re.S)
+    from html import unescape
+    tekst = bericht(unescape(titel), [unescape(a) for a in alineas])
+    if len(alineas) < 1 or sum(map(len, alineas)) < 60:
+        raise ValueError('Weerbericht onvolledig')
+    def veilig(naam, functie, *args):
+        try:
+            return functie(*args)
+        except Exception as fout:
+            print(f'::warning::{naam} overgeslagen: {type(fout).__name__}: {fout}', flush=True)
+            return ''
+    kop, rest = tekst.split('</h2>', 1)
+    return ''.join([
+        klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad'),
+        kop + '</h2>',
+        veilig('Dagstrook', dagstrook, manifest),
+        rest,
+        vooruit.group(0).replace(' · Randstad:', ':') if vooruit else '',
+        veilig('Weerkaart', kaarten, manifest),
+        veilig('Dagdelen', dagdelen, data),
+        veilig('Feestdagen', feestdagen, manifest),
+        veilig('Uitschieters', uitschieters, manifest),
+        veilig('Veranderingen', veranderingen, manifest, data.get('previousDays', [])),
+        veilig('Verdieping', verdieping, data, manifest),
+        toelichting(data),
+    ])

@@ -56,6 +56,12 @@ def content(data, manifest):
     for stamp, max_age in ((data['capturedAt'],14400 if fallback else 3600),(manifest['publishedAt'],3600)):
         age=(datetime.now(timezone.utc)-datetime.fromisoformat(stamp)).total_seconds()
         if not -60<=age<=max_age: raise ValueError('Publicatie niet recent')
+    try:
+        from site_opmaak import pagina
+        nieuw=pagina(data,manifest)
+        if len(nieuw)>1500: return nieuw
+    except Exception as exc:
+        print(f'::warning::Nieuwe opmaak niet gelukt, vorige opmaak gebruikt: {type(exc).__name__}: {exc}',flush=True)
     from bouw_preview import text_html
     out=text_html(data,manifest)
     try:

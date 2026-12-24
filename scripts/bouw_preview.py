@@ -234,6 +234,20 @@ async def main():
         await asyncio.wait_for(build_plume_pngs(out,manifest),timeout=30)
     except Exception as exc:
         warn('Korte pluimtermijnen niet beschikbaar; behoud 15-daagse',exc)
+    try:
+        # De weerkaart uit de app, met dezelfde scan; geen nieuwe weerdata.
+        from kaart_app import maak
+        nieuw=await asyncio.wait_for(maak(out,manifest),timeout=55)
+        write_json(out/'weerbericht.json',nieuw)
+        manifest.update(nieuw)
+    except Exception as exc:
+        warn('Weerkaart uit de app niet beschikbaar; bestaande kaarten blijven',exc)
+    try:
+        # Exacte inhoud zoals die naar WordPress gaat, om vooraf te bekijken.
+        from site_opmaak import pagina
+        (out/'nieuwe-pagina.html').write_text('<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="max-width:640px;margin:20px auto;padding:0 14px;font:16px/1.75 sans-serif;background:#eee9e1;color:#444">'+pagina(data,manifest)+'</body></html>',encoding='utf-8')
+    except Exception as exc:
+        warn('Voorbeeld nieuwe pagina niet gemaakt',exc)
     fragment=text_html(data,manifest)
     try:
         from weer_extra import render_extra
