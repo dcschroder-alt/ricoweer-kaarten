@@ -40,6 +40,19 @@ def is_dag(t):
     return midden - half <= t.hour + t.minute / 60 <= midden + half
 
 
+def vloeiend(xs, ys, keer=4):
+    """Zachte lijn: kleine uurhobbels gladstrijken en met bogen verbinden.
+    Alleen voor het oog; de getallen komen uit de echte dagcijfers."""
+    for _ in range(keer):
+        ys = [ys[0]] + [(ys[i - 1] + 2 * ys[i] + ys[i + 1]) / 4 for i in range(1, len(ys) - 1)] + [ys[-1]]
+    pad = f'M{xs[0]:.1f},{ys[0]:.1f}'
+    for i in range(len(xs) - 1):
+        h, j = max(0, i - 1), min(len(xs) - 1, i + 2)
+        pad += (f' C{xs[i] + (xs[i + 1] - xs[h]) / 6:.1f},{ys[i] + (ys[i + 1] - ys[h]) / 6:.1f}'
+                f' {xs[i + 1] - (xs[j] - xs[i]) / 6:.1f},{ys[i + 1] - (ys[j] - ys[i]) / 6:.1f} {xs[i + 1]:.1f},{ys[i + 1]:.1f}')
+    return pad
+
+
 def teken(rij, beste=()):
     n = len(rij) - 1
     d = Doek(list(range(n)))
@@ -85,7 +98,7 @@ def teken(rij, beste=()):
     mid = (hi + lo) / 2
     y = lambda v: boven + hoog / 2 - (v - mid) / span * (hoog - 34)
     punten = [(x(i), y(v)) for i, v in enumerate(temps)]
-    lijn = 'M' + ' L'.join(f'{a:.1f},{b:.1f}' for a, b in punten)
+    lijn = vloeiend([a for a, _ in punten], [b for _, b in punten])
     if lo < 0 < hi:
         d.uit.append(f'<line x1="{L}" x2="{B - R}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="{BLAUW}" stroke-dasharray="4 4"/>')
     d.uit.append(f'<path d="{lijn}" fill="none" stroke="{ROOD}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>')
