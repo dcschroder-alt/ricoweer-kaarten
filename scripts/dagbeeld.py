@@ -1,4 +1,4 @@
-"""Grafiek van de komende 72 uur voor de site, uit de uren die al berekend zijn.
+"""Grafiek van de komende vijf dagen voor de site, uit de uren die al berekend zijn.
 
 Temperatuur, kans op neerslag, zon en wind per uur (Randstad), geschaald naar
 dezelfde dagcijfers als de tekst en de dagstrook. Geen nieuwe weerdata.
@@ -6,28 +6,33 @@ dezelfde dagcijfers als de tekst en de dagstrook. Geen nieuwe weerdata.
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from cijfers import daglengte, finite, gelijk, heel
+from cijfers import daglengte, finite, gelijk, heel, valid
 from pluimen import B, INKT, KORT, LIJN, ZACHT, Doek
-from uren import G, K, T, W, Z, _zomer, geschaald
+from uren import G, K, T, W, Z, _zomer, beste_moment, geschaald
 from weer_detail import bft
 
-TERMIJNEN = (72,)              # ook mogelijk: 24, 48, 120, 168 en 240
+TERMIJNEN = (120,)             # vijf hele dagen, dezelfde als in de dagstrook
 L = R = 8                      # smalle marges: er zijn geen getallen langs de as
-ROOD, BLAUW, GEEL, NACHT = '#c8102e', '#2f8fd0', '#f5b921', '#e6ebf3'
+ROOD, BLAUW, GEEL, NACHT, GROEN = '#c8102e', '#2f8fd0', '#f5b921', '#e6ebf3', '#3f8f4f'
 
 
-def verzamel(manifest, n=24, nu=None):
-    """n + 1 tijdstippen vanaf het volgende hele uur, of [] als er iets ontbreekt."""
-    nu = nu or datetime.fromisoformat(manifest['publishedAt'])
-    start = nu.replace(tzinfo=None, minute=0, second=0, microsecond=0) + timedelta(hours=1 if nu.minute > 20 else 0)
-    uren, uit = geschaald(gelijk(manifest)), []
+def verzamel(manifest, n=120):
+    """(rij, beste): n + 1 uren vanaf middernacht van de eerste dag, of None."""
+    m = gelijk(manifest)
+    nu, dagen, uren = datetime.fromisoformat(manifest['publishedAt']), valid(m.get('days', [])), geschaald(m)
+    if not dagen:
+        return None
+    start, rij = datetime.combine(dagen[0]['d'], datetime.min.time()), []
     for i in range(n + 1):
         t = start + timedelta(hours=i)
         u = uren.get(t.isoformat(timespec='minutes'))
+        if not u and t.hour == 2 and rij:
+            u = rij[-1][1]  # het uur dat bij het ingaan van de zomertijd wegvalt
         if not u:
-            return []
-        uit.append((t, u))
-    return uit
+            return None
+        rij.append((t, u))
+    beste = [beste_moment(uren, d, nu.hour + 1 if d == nu.date() else 8) or (False if d == nu.date() else None) for d in (start.date() + timedelta(days=i) for i in range(n // 24))]
+    return rij, beste
 
 
 def is_dag(t):
@@ -35,7 +40,7 @@ def is_dag(t):
     return midden - half <= t.hour + t.minute / 60 <= midden + half
 
 
-def teken(rij):
+def teken(rij, beste=()):
     n = len(rij) - 1
     d = Doek(list(range(n)))
     stap = (B - L - R) / n
@@ -111,7 +116,11 @@ def teken(rij):
     for a, b in [(p, q) for p, q, _ in delen if q - p >= 14] if lang else [(p, min(n, p + blok)) for p in range(0, n, blok)]:
         k = max(kansen[a:b])
         if k >= 15:
-            d.halo((x(a) + x(b)) / 2, onder_regen - h_regen * k / 100 - 6, f'{5 * heel(k / 5)}%', 16 if n < 72 else 14, '#1b5f8f')
+            # Bij de hoogste balk, maar binnen het eigen vak.
+            top = a + kansen[a:b].index(k)
+            breed_ = [i for i in range(top, b) if kansen[i] >= k - 1 and all(kansen[q] >= k - 1 for q in range(top, i + 1))]
+            m = min(max(x(top) + len(breed_) * stap / 2, x(a) + 22), x(b) - 22) if lang else (x(a) + x(b)) / 2
+            d.halo(m, onder_regen - h_regen * k / 100 - 6, f'{5 * heel(k / 5)}%', 16 if n < 72 else 14, '#1b5f8f')
     # Zon als deel van het uur
     zon = [rij[i + 1][1][Z] if finite(rij[i + 1][1][Z]) else 0 for i in range(n)]
     kop(onder_zon - h_zon - 6, 'Zon')
@@ -132,15 +141,29 @@ def teken(rij):
     stoot = max((u[G] for _, u in rij[1:] if finite(u[G])), default=0)
     if stoot >= 50:
         d.tekst(L + 4, onder_zon + w + 26, f'Windstoten tot ongeveer {5 * heel(stoot / 5)} km/u', 16, ZACHT)
-    else:
-        einde -= 24
+        w += 26
+    einde = onder_zon + w + 14
+    # Beste moment om naar buiten te gaan, in het vak van de dag zelf.
+    if lang and beste:
+        by = onder_zon + w + 40
+        d.tekst(L + 4, by - 8, 'Beste moment buiten', 16, INKT, 700)
+        for (a, b, _), moment in zip(delen, beste):
+            m = (x(a) + x(b)) / 2
+            if not moment:
+                d.tekst(m, by + 25, 'geen' if moment is None else '–', 16, ZACHT, 400, 'middle')
+                continue
+            van, tot, soort = moment
+            droog = soort == 'droog'
+            d.uit.append(f'<rect x="{x(a) + 5:.1f}" y="{by + 4}" width="{x(b) - x(a) - 10:.1f}" height="30" rx="8" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
+            d.tekst(m, by + 25, f'{van}–{tot} u', 17, '#ffffff' if droog else GROEN, 700, 'middle')
+        einde = by + 50
     return f'<svg width="{B}" height="{einde}" viewBox="0 0 {B} {einde}">{"".join(d.uit)}</svg>'
 
 
-def pagina(rij):
+def pagina(rij, beste=()):
     return (f'<!doctype html><html lang="nl"><meta charset="utf-8"><style>*{{box-sizing:border-box}}body{{margin:0;background:#eee9e1;font-family:"Liberation Sans",Arial,Helvetica,sans-serif;color:{INKT}}}'
             '#p{width:512px;padding:16px;background:#ffffff}svg{display:block;font-family:inherit}</style>'
-            f'<div id="p">{teken(rij)}</div></html>')
+            f'<div id="p">{teken(rij, beste)}</div></html>')
 
 
 async def maak_dagbeeld(uit, manifest, executable_path=None):
@@ -154,8 +177,8 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
         browser = await p.chromium.launch(**({'executable_path': executable_path} if executable_path else {}))
         try:
             page = await browser.new_page(viewport={'width': 512, 'height': 700}, device_scale_factor=2, java_script_enabled=False)
-            for n, rij in reeksen.items():
-                await page.set_content(pagina(rij), wait_until='load', timeout=6000)
+            for n, (rij, beste) in reeksen.items():
+                await page.set_content(pagina(rij, beste), wait_until='load', timeout=6000)
                 beelden[n] = await page.locator('#p').screenshot(type='png', animations='disabled', timeout=8000)
                 if len(beelden[n]) < 15000:
                     raise ValueError(f'Grafiek {n} uur lijkt leeg')
@@ -164,5 +187,5 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
     for n, beeld in beelden.items():
         (Path(uit) / f'dag{n}.png').write_bytes(beeld)
         print(f'Grafiek {n} uur: {len(beeld)} bytes', flush=True)
-    return {**manifest, 'uurgrafiek': {str(n): [r[0][0].isoformat(), r[-1][0].isoformat()] for n, r in reeksen.items()},
+    return {**manifest, 'uurgrafiek': {str(n): {'van': r[0][0][0].isoformat(), 'beste': r[1]} for n, r in reeksen.items()},
             'assets': {**manifest.get('assets', {}), **{f'dag{n}': f'dag{n}.png' for n in beelden}}}

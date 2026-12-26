@@ -168,38 +168,30 @@ def kansregels(manifest, data):
 
 
 def beste_moment(uren, d, vanaf=8):
-    """Zin over het beste deel van de dag om naar buiten te gaan, of ''."""
+    """(van, tot, soort): soort is 'droog' of 'kans' (grootste kans op droog). Anders None."""
     midden, half = 13.67 if _zomer(d) else 12.67, daglengte(d) / 2
     a, b = max(vanaf, 8, int(midden - half) + 1), min(21, int(midden + half) + 1)
     if b - a < 3:
-        return ''
+        return None
     vak = {u: uren.get(_uur(d, u + 1)) for u in range(a, b)}
     if not all(vak.values()) or not all(uren.get(_uur(d, u)) for u in range(a, b)):
-        return ''
+        return None
     zon = lambda u: vak[u][Z] if finite(vak[u][Z]) else 0
     kans = lambda u: vak[u][K] if finite(vak[u][K]) else 100 if vak[u][R] >= .1 else 0
     droog = lambda u: kans(u) < 30 and vak[u][R] < .15
     blokken = [(i, j) for i in range(a, b) for j in range(i + 2, min(b, i + 5) + 1) if all(droog(u) for u in range(i, j))]
-    tijd = lambda i, j: f'tussen {i} en {j} uur'
     if not blokken:
         i = min(range(a, b - 2), key=lambda i: (round(sum(kans(u) for u in range(i, i + 3)) / 5), -sum(zon(u) for u in range(i, i + 3))))
         k = max(kans(u) for u in range(i, i + 3))
         if k >= 70:
-            return 'Overdag is er geen duidelijk droog moment.'
-        return f'De meeste kans op droog weer is {tijd(i, i + 3)}.'
+            return None
+        return i, i + 3, 'kans'
     # Lang en zonnig wint; bij gelijke zon telt het warmste deel van de dag.
     def punten(p):
         i, j = p
         return sum(zon(u) + .25 + .02 * uren[_uur(d, u)][T] for u in range(i, j))
     i, j = max(blokken, key=punten)
-    s, gem = sum(zon(u) for u in range(i, j)) / (j - i), heel(max(uren[_uur(d, u)][T] for u in range(i, j)))
-    alles = all(droog(u) for u in range(a, b))
-    weer = ('met de meeste zon' if alles else 'meestal droog en vrij zonnig') if s >= .5 else ('met af en toe zon' if alles else 'meestal droog met af en toe zon') if s >= .2 else ('droog, maar vrij grijs' if alles else 'meestal droog, maar vrij grijs')
-    return f'{hoofd_(tijd(i, j))}, {weer}, bij ongeveer {gem} {"graad" if abs(gem) == 1 else "graden"}.'
-
-
-def hoofd_(t):
-    return t[:1].upper() + t[1:]
+    return i, j, 'droog'
 
 
 def gevaar(manifest, data):

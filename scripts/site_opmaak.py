@@ -65,9 +65,9 @@ def bericht(titel, alineas):
     return uit
 
 
-def beeld(bestand, alt):
+def beeld(bestand, alt, stijl=''):
     return (f'<!-- wp:image {{"sizeSlug":"full","linkDestination":"none"}} -->\n<figure class="wp-block-image size-full">'
-            f'<img src="{BASE}{bestand}" alt="{escape(alt, quote=True)}" loading="lazy"/></figure>\n<!-- /wp:image -->\n')
+            f'<img src="{BASE}{bestand}" alt="{escape(alt, quote=True)}" loading="lazy"{stijl}/></figure>\n<!-- /wp:image -->\n')
 
 
 def uitklap(titel, inhoud, open_=False, groep=None):
@@ -80,6 +80,8 @@ def uitklap(titel, inhoud, open_=False, groep=None):
 def kaarten(manifest):
     assets = manifest.get('assets', {})
     morgen = assets.get('kaart_morgen')
+    # Iets kleiner dan de tekst breed is, en gecentreerd.
+    smal = ' style="display:block;width:78%;max-width:400px;height:auto;margin:0 auto"'
     if not morgen:
         return ''
     namen = manifest.get('kaartDagen') or []
@@ -88,9 +90,9 @@ def kaarten(manifest):
             return label(date.fromisoformat(namen[i])).capitalize()
         except (IndexError, ValueError, TypeError):
             return anders
-    uit = '<h2>Weerkaart van Nederland</h2>' + beeld(morgen, 'Weerkaart ' + naam(0, 'morgen'))
+    uit = '<h2>Weerkaart van Nederland</h2>' + beeld(morgen, 'Weerkaart ' + naam(0, 'morgen'), smal)
     if assets.get('kaart_overmorgen'):
-        uit += uitklap(naam(1, 'Overmorgen'), beeld(assets['kaart_overmorgen'], 'Weerkaart ' + naam(1, 'overmorgen')))
+        uit += uitklap(naam(1, 'Overmorgen'), beeld(assets['kaart_overmorgen'], 'Weerkaart ' + naam(1, 'overmorgen'), smal))
     return uit
 
 
@@ -119,25 +121,14 @@ def kort(manifest, data):
 
 
 def uurgrafiek(manifest):
-    tijden = (manifest.get('uurgrafiek') or {}).get('72')
-    if manifest.get('assets', {}).get('dag72') != 'dag72.png' or not tijden:
+    x = (manifest.get('uurgrafiek') or {}).get('120')
+    if manifest.get('assets', {}).get('dag120') != 'dag120.png' or not x:
         return ''
-    a, b = (datetime.fromisoformat(t) for t in tijden)
-    return ('<h2>De komende 72 uur</h2>' + beeld('dag72.png', f'Temperatuur, kans op neerslag, zon en wind per uur van {label(a.date())} {a.hour} uur tot {label(b.date())} {b.hour} uur')
-            + klein('Randstad. De donkere vlakken zijn de avond en nacht.'))
-
-
-def buitenmoment(data, manifest):
-    """Het beste deel van de dag om naar buiten te gaan, voor de eerste twee dagen."""
-    from uren import beste_moment, geschaald
-    uren, start, nu, regels = geschaald(manifest), date.fromisoformat(data['firstForecastDate']), datetime.fromisoformat(manifest['publishedAt']), []
-    for i in range(2):
-        d = date.fromordinal(start.toordinal() + i)
-        zin = beste_moment(uren, d, nu.hour + 1 if d == nu.date() else 8)
-        if zin:
-            naam = 'Vandaag' if d == nu.date() else (holiday(d) or label(d).split()[0]).capitalize()
-            regels.append(f'<strong>{escape(naam)}:</strong> {escape(zin[:1].lower() + zin[1:])}')
-    return '<p>🌳 <strong>Beste moment om naar buiten te gaan</strong><br>' + '<br>'.join(regels) + '</p>' if regels else ''
+    begin = datetime.fromisoformat(x['van']).date()
+    momenten = [f'{label(date.fromordinal(begin.toordinal() + i))} tussen {b[0]} en {b[1]} uur' for i, b in enumerate(x['beste']) if b]
+    alt = 'Temperatuur, kans op neerslag, zon en wind per uur voor de komende vijf dagen.' + (' Beste moment buiten: ' + ', '.join(momenten) + '.' if momenten else '')
+    return ('<h2>Vijf dagen in beeld</h2>' + beeld('dag120.png', alt)
+            + klein('Donkere vlakken: avond en nacht. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer.'))
 
 
 def overzicht(manifest, soort):
@@ -275,9 +266,8 @@ def pagina(data, manifest):
         veilig('In het kort', kort, manifest, data),
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest),
-        veilig('72 uur', uurgrafiek, manifest),
-        veilig('Beste moment', buitenmoment, data, manifest),
-        '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag72') else '',
+        veilig('Uurgrafiek', uurgrafiek, manifest),
+        '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag120') else '',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Oud en nieuw', oudjaar, manifest),
