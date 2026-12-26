@@ -2,6 +2,11 @@ name: Ricoweer - kaarten voor WordPress
 
 on:
   workflow_dispatch:
+    inputs:
+      automatisch:
+        description: Alleen publiceren als er een moment is gemist (voor de uurklok)
+        type: boolean
+        default: false
   # GitHub slaat geplande runs vaak over of start ze veel later. Daarom elke
   # 20 minuten een korte controle; scripts/moet_publiceren.py bevat de
   # publicatiemomenten en haalt een gemist of mislukt moment alsnog in.
@@ -29,6 +34,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Vergelijk met het laatste publicatiemoment
         id: check
+        env:
+          AUTOMATISCH: ${{ inputs.automatisch }}
         run: python3 scripts/moet_publiceren.py
 
   maak_kaarten:

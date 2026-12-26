@@ -1,0 +1,81 @@
+name: Uurklok
+
+# Start elk half uur een korte controle, zonder externe wekker. De wachttijd zit
+# in de environment 'uurklok' (Settings > Environments, Wait timer: 30 minuten)
+# en kost geen rekentijd. Daarna start deze workflow zichzelf opnieuw.
+# De vaste tijden hieronder starten de klok alleen als hij stil is gevallen.
+# Stoppen: Actions > Uurklok > ... > Disable workflow, en de wachtende run annuleren.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13,43 * * * *'
+
+permissions:
+  actions: write
+
+concurrency:
+  group: ricoweer-uurklok
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  begin:
+    name: Controleer de klok
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      verder: ${{ steps.check.outputs.verder }}
+      sinds: ${{ steps.check.outputs.sinds }}
+    steps:
+      - id: check
+        run: |
+          set -euo pipefail
+          wacht=$(gh api "repos/$GH_REPO/environments/uurklok" --jq '[.protection_rules[]? | select(.type=="wait_timer") | .wait_timer] | max // 0' 2>/dev/null) || wacht=0
+          case "$wacht" in ''|*[!0-9]*) wacht=0 ;; esac
+          if [ "$wacht" -lt 20 ]; then
+            echo "::error::Maak eerst de environment 'uurklok' met een Wait timer van 30 minuten (nu: $wacht)."
+            exit 1
+          fi
+          anderen=$(gh api "repos/$GH_REPO/actions/workflows/uurklok.yml/runs?status=waiting&per_page=20" --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length")
+          if [ "$anderen" -gt 0 ]; then
+            echo 'De klok loopt al; niets te doen.'
+            echo 'verder=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Volgende controle over $wacht minuten."
+          echo 'verder=true' >> "$GITHUB_OUTPUT"
+          echo "sinds=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+  tik:
+    name: Wacht en start de controle
+    needs: begin
+    if: ${{ needs.begin.outputs.verder == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: uurklok
+      deployment: false
+    steps:
+      - name: Controleer of er echt gewacht is
+        env:
+          SINDS: ${{ needs.begin.outputs.sinds }}
+        run: |
+          duur=$(( $(date +%s) - SINDS ))
+          echo "Gewacht: $((duur / 60)) minuten"
+          if [ "$duur" -lt 1080 ]; then
+            echo '::error::De wachttijd werkte niet; de klok stopt om een snelle lus te voorkomen.'
+            exit 1
+          fi
+      - name: Start de publicatiecontrole
+        continue-on-error: true
+        run: gh workflow run publiceer-kaarten.yml --ref main -f automatisch=true
+      - name: Zet de klok opnieuw
+        run: |
+          for poging in 1 2 3; do
+            gh workflow run uurklok.yml --ref main && exit 0
+            sleep 20
+          done
+          exit 1
