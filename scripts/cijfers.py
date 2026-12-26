@@ -226,6 +226,48 @@ def kop(rijen):
     return f'{basis} en geleidelijk {temp}' if temp else f'{basis} weer'
 
 
+def in_het_kort(manifest, data):
+    """Eén of twee zinnen met het belangrijkste, uit dezelfde dagcijfers."""
+    from uren import buiten_overdag, geschaald
+    start, vandaag = date.fromisoformat(data['firstForecastDate']), date.fromisoformat(manifest['publishedAt'][:10])
+    rijen = [(r, r['d']) for r in valid(manifest.get('days', [])) if 0 <= (r['d'] - start).days < 7]
+    if len(rijen) < 5 or rijen[0][1] != start:
+        return ''
+    kansen, (r, d) = manifest.get('kansen') or {}, rijen[0]
+    kans = lambda soort, dag: v if finite(v := (kansen.get(soort) or {}).get(dag.isoformat())) else 0
+    wie = lambda dag: 'morgen' if dag == vandaag + timedelta(days=1) else naam(dag, vandaag)
+    s, n, t = lucht(r, d), nat(r), heel(r['max'])
+    zon = (', maar grijs', ' met veel wolken', ' met af en toe zon', ' met geregeld zon', ' met veel zon')[s]
+    if n == 2 and buiten_overdag(geschaald(manifest), d):
+        kern = 'is het overdag meestal droog' + zon
+    else:
+        kern = ('blijft het droog' + zon, 'is het vaak droog' + zon, 'vallen er buien, met tussendoor zon' if s >= 2 else 'regent het af en toe', 'is het een natte dag')[n]
+    uit = f'{hoofd(wie(d))} {kern}, bij ongeveer {t} {"graad" if abs(t) == 1 else "graden"}.'
+    # Het opvallendste daarna: gevaarlijk of nat weer, en een duidelijke omslag.
+    later, extra = rijen[1:], []
+    for soort, grens, tekst in (('stoten', 75, 'zijn er zware windstoten mogelijk'), ('sneeuw', 40, 'is er kans op sneeuw')):
+        top = max(later, key=lambda p: kans(soort, p[1]))
+        if kans(soort, top[1]) >= grens:
+            extra.append((top[1], tekst))
+    natste = max(later[:5], key=lambda p: p[0]['rain'])
+    if natste[0]['rain'] >= 8 and natste[1] not in [x for x, _ in extra]:
+        extra.append((natste[1], 'valt er veel regen'))
+    extra = sorted(extra[:2])
+    if extra:
+        uit += ' ' + hoofd(' en '.join(f'{"op " if holiday(a) else ""}{wie(a)} {b}' for a, b in extra)) + '.'
+    for i in range(1, len(rijen) - 1):
+        voor, na = sum(x['max'] for x, _ in rijen[:i]) / i, [x['max'] for x, _ in rijen[i:]]
+        if len(na) >= 2 and abs(sum(na) / len(na) - voor) >= 3 and all(abs(x - voor) >= 2 and (x - voor) * (na[0] - voor) > 0 for x in na):
+            warm = 4 <= d.month <= 10
+            woord = ('warmer' if warm else 'zachter') if na[0] > voor else 'koeler' if warm else 'kouder'
+            uit += f' Vanaf {wie(rijen[i][1])} wordt het {woord}, rond {heel(sum(na) / len(na))} graden.'
+            break
+    else:
+        if not extra:
+            uit += ' Daarna verandert het weer weinig.' if max(nat(x) for x, _ in later) - min(nat(x) for x, _ in later) <= 1 else ''
+    return re.sub(r'(?<!en )(?<!\d)1 graden', '1 graad', uit)
+
+
 def weerbericht(manifest, data):
     """Titel en alinea's uit de gezamenlijke dagcijfers (manifest uit gelijk())."""
     start = date.fromisoformat(data['firstForecastDate'])

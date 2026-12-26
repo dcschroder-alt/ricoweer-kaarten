@@ -5,7 +5,7 @@ HTML-tabellen, uitklapblokken en inline stijlen die WordPress doorlaat.
 """
 import re
 from datetime import date, datetime
-from html import escape
+from html import escape, unescape
 
 from cijfers import gelijk, heel, neerslag, symbool, weerbericht
 from weer_extra import ensemble_by_date, holiday, label, outdoor_day, quantiles, rain_display, valid
@@ -136,11 +136,13 @@ def dagdelen_randstad(rows, data, manifest):
             stoot = f'<br>stoten {heel(s["stoot"])} km/u' if s['stoot'] is not None and s['stoot'] >= 45 else ''
             cellen.append(cel(f'<strong>{naam}</strong><br><span style="font-size:26px;line-height:1.5">{icoon}</span><br>'
                               f'<strong style="font-size:17px;white-space:nowrap">{lo if lo == hi else f"{lo}–{hi}"}°</strong><br>{escape(regen)}<br>{escape(wind)}{stoot}', 25))
-        uit += f'<h3>{escape(label(d).capitalize())}</h3>' + tabel([cellen])
+        blok = tabel([cellen])
         nu = datetime.fromisoformat(manifest['publishedAt'])
         moment = beste_moment(uren, d, nu.hour + 1 if d == nu.date() else 8)
         if moment:
-            uit += f'<p>🌳 <strong>Beste moment om naar buiten te gaan:</strong> {escape(moment)}</p>'
+            blok += f'<p>🌳 <strong>Beste moment om naar buiten te gaan:</strong> {escape(moment)}</p>'
+        titel = label(d).capitalize()
+        uit += f'<h3>{escape(titel)}</h3>' + blok if i == 0 else uitklap(titel, blok)
     return '<h2>Verloop van de dag</h2>' + uit
 
 
@@ -160,6 +162,21 @@ def waarschuwing(manifest, data):
     lijst = delen[0] if len(delen) == 1 else ', '.join(delen[:-1]) + ' en ' + delen[-1]
     return (f'<p style="background:#fff4d6;border:1px solid #e2b93b;border-left:6px solid #d98a00;border-radius:8px;padding:10px 12px;line-height:1.5;color:{INKT}">'
             f'⚠️ <strong>Let op:</strong> er is kans op {escape(lijst)}. <a href="{KNMI_NU}">Bekijk of het KNMI een waarschuwing heeft gegeven</a>.</p>')
+
+
+def kort(manifest, data):
+    from cijfers import in_het_kort
+    zin = in_het_kort(manifest, data)
+    return f'<p style="font-size:19px;line-height:1.5;color:{INKT}">{escape(zin)}</p>' if zin else ''
+
+
+def dag24(manifest):
+    if manifest.get('assets', {}).get('dag24') != 'dag24.png':
+        return ''
+    a, b = (datetime.fromisoformat(t) for t in manifest['dag24'])
+    tijd = lambda t: f'{label(t.date())} {t.hour} uur'
+    return ('<h2>De komende 24 uur</h2>' + beeld('dag24.png', f'Temperatuur, kans op neerslag, zon en wind per uur van {tijd(a)} tot {tijd(b)}')
+            + klein('Randstad. De donkere vlakken zijn de avond en nacht. De temperatuur past bij de dagcijfers hierboven.'))
 
 
 def overzicht(manifest, soort):
@@ -273,6 +290,14 @@ def terugblik(manifest):
 
 def verdieping(data, manifest):
     assets, uit = manifest.get('assets', {}), ''
+    for soort in ('maandblok', 'jaarblok'):
+        try:
+            blok = re.match(r'<h2>(.*?)</h2>(.*)', overzicht(manifest, soort), re.S)
+            if blok:
+                kop = unescape(blok.group(1))
+                uit += uitklap(kop + (' in De Bilt' if soort == 'maandblok' else ''), blok.group(2))
+        except Exception as fout:
+            print(f'::warning::Overzicht {soort} overgeslagen: {type(fout).__name__}', flush=True)
     pluimen = [(n, f'pluimen-{n}dagen.png') for n in (5, 6, 7, 10) if assets.get(f'pluimen_{n}') == f'pluimen-{n}dagen.png']
     if assets.get('pluimen') == 'pluimen.png':
         pluimen.append((15, 'pluimen.png'))
@@ -332,8 +357,11 @@ def pagina(data, manifest):
         klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad · <a href="{KNMI_NU}">Actuele waarschuwingen van het KNMI</a>'),
         kop + '</h2>',
         veilig('Waarschuwing', waarschuwing, manifest, data),
+        veilig('In het kort', kort, manifest, data),
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest),
+        veilig('24 uur', dag24, manifest),
+        '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag24') else '',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Oud en nieuw', oudjaar, manifest),
@@ -342,8 +370,6 @@ def pagina(data, manifest):
         veilig('Feestdagen', feestdagen, manifest),
         veilig('Uitschieters', uitschieters, manifest, data),
         veilig('Terugblik', terugblik, manifest),
-        veilig('Maandoverzicht', overzicht, manifest, 'maandblok'),
-        veilig('Jaaroverzicht', overzicht, manifest, 'jaarblok'),
         veilig('Verdieping', verdieping, data, manifest),
         toelichting(data, bool(eigen)),
     ])

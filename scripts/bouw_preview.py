@@ -281,6 +281,14 @@ async def main():
     except Exception as exc:
         warn('Nieuwe pluimen niet gemaakt; bestaande pluimen blijven',exc)
     try:
+        # Grafiek van de komende 24 uur; zonder uren verschijnt hij niet.
+        from dagbeeld import maak_dagbeeld
+        nieuw=await asyncio.wait_for(maak_dagbeeld(out,manifest),timeout=25)
+        write_json(out/'weerbericht.json',nieuw)
+        manifest.update(nieuw)
+    except Exception as exc:
+        warn('Grafiek van 24 uur niet gemaakt',exc)
+    try:
         # EC46 in dezelfde stijl; bij een fout blijft het bestaande beeld.
         from ec46_beeld import maak_ec46
         await asyncio.wait_for(maak_ec46(out,manifest),timeout=25)
