@@ -171,12 +171,17 @@ def kort(manifest, data):
 
 
 def dag24(manifest):
-    if manifest.get('assets', {}).get('dag24') != 'dag24.png':
+    assets, reeksen = manifest.get('assets', {}), manifest.get('uurgrafiek') or {}
+    if assets.get('dag24') != 'dag24.png' or '24' not in reeksen:
         return ''
-    a, b = (datetime.fromisoformat(t) for t in manifest['dag24'])
-    tijd = lambda t: f'{label(t.date())} {t.hour} uur'
-    return ('<h2>De komende 24 uur</h2>' + beeld('dag24.png', f'Temperatuur, kans op neerslag, zon en wind per uur van {tijd(a)} tot {tijd(b)}')
-            + klein('Randstad. De donkere vlakken zijn de avond en nacht. De temperatuur past bij de dagcijfers hierboven.'))
+    def plaat(n):
+        a, b = (datetime.fromisoformat(t) for t in reeksen[n])
+        return beeld(f'dag{n}.png', f'Temperatuur, kans op neerslag, zon en wind per uur van {label(a.date())} {a.hour} uur tot {label(b.date())} {b.hour} uur')
+    uit = '<h2>De komende 24 uur</h2>' + plaat('24')
+    for n, naam in (('48', '48 uur'), ('72', '72 uur'), ('120', '5 dagen'), ('168', '7 dagen'), ('240', '10 dagen')):
+        if n in reeksen and assets.get(f'dag{n}') == f'dag{n}.png':
+            uit += uitklap(f'De komende {naam}', plaat(n), groep='ricoweer-uurtermijn')
+    return uit + klein('Randstad. De donkere vlakken zijn de avond en nacht. De temperatuur past bij de dagcijfers hierboven. Hoe verder vooruit, hoe onzekerder: daar zie je de middelste uitkomst.')
 
 
 def overzicht(manifest, soort):
