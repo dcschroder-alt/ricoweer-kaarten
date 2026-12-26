@@ -206,7 +206,7 @@ APP_DETAILS_JS = r"""({firstDate})=>{
   // Wind, mist en de normale maximumtemperatuur voor het weerbericht op de site.
   // De normaal is over zeven dagen gemiddeld, anders springt hij per dag.
   try{
-    out.dagen=lastRows.filter(r=>r.date>=firstDate).slice(0,7).map(r=>{
+    out.dagen=lastRows.filter(r=>r.date>=firstDate).slice(0,15).map(r=>{
       let som=0,n=0;
       if(typeof forecastNormalTx==='function')for(let k=-3;k<=3;k++){
         const v=forecastNormalTx(new Date(Date.parse(r.date+'T12:00:00Z')+k*86400000).toISOString().slice(0,10));
@@ -214,7 +214,7 @@ APP_DETAILS_JS = r"""({firstDate})=>{
       }
       const c=typeof narrativeContextCache!=='undefined'&&narrativeContextCache&&typeof contextDay==='function'?contextDay(narrativeContextCache,r.date):null;
       const codes=Array.isArray(r.dayCodes)?r.dayCodes.filter(Number.isFinite):[];
-      return {date:r.date,normaal:n?som/n:null,wind:fin(c?.wind)??fin(r.wind),dir:fin(c?.dir)??fin(r.windDir),
+      return {date:r.date,max:fin(r.max),min:fin(r.min),txHoog:fin(r.txHigh),txLaag:fin(r.txLow),tnHoog:fin(r.tnHigh),tnLaag:fin(r.tnLow),normaal:n?som/n:null,wind:fin(c?.wind)??fin(r.wind),dir:fin(c?.dir)??fin(r.windDir),
         mist:typeof strictMistSignal==='function'?strictMistSignal(r.date)===true:false,
         onweer:codes.length>=6?codes.filter(v=>v>=95).length/codes.length:0};
     });

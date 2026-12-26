@@ -232,7 +232,9 @@ async def main():
     try:
         # Kansen op sneeuw en windstoten uit de pluimen, voor de tekst.
         pluim=json.loads((out/'pluimdata.json').read_text(encoding='utf-8'))
-        manifest['kansen']={'sneeuw':pluim['kans']['sneeuw'],'stoten':{d:v[1] for d,v in pluim['gust'].items() if v}}
+        manifest['kansen']={**{k:pluim['kans'][k] for k in ('sneeuw','vorst','t25','t30','g75')},'stoten':{d:v[1] for d,v in pluim['gust'].items() if v}}
+        # Uren vanaf vandaag voor de dagdelen, de avond en de nacht.
+        manifest['uren'],manifest['nieuwjaar']=pluim.get('uren') or {},pluim.get('nieuwjaar')
         write_json(out/'weerbericht.json',manifest)
     except Exception as exc:
         warn('Kansen voor de tekst niet beschikbaar',exc)
@@ -246,6 +248,15 @@ async def main():
         print('Terugblik:',json.dumps(kort,ensure_ascii=False)[:600],flush=True)
     except Exception as exc:
         warn('Geschiedenis niet bijgewerkt',exc)
+    try:
+        # Dagrecords De Bilt naast de verwachting uit de app.
+        from dagrecords import zoek
+        tekst=json.loads((out/'apptekst.json').read_text(encoding='utf-8'))
+        manifest['records']=await asyncio.wait_for(asyncio.to_thread(zoek,tekst),timeout=15)
+        write_json(out/'weerbericht.json',manifest)
+        print('Dagrecords:',manifest['records'],flush=True)
+    except Exception as exc:
+        warn('Dagrecords niet bepaald',exc)
     try:
         # Keep a generous reserve inside the existing five-minute preview job.
         # If exporting variants times out, the original 15-day PNG remains.

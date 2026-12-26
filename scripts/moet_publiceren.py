@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo('Europe/Amsterdam')
-MOMENTEN = (1, 5, 6, 8, 9, 12, 16, 17, 18, 20)  # Nederlandse uren
+MOMENTEN = (1, *range(5, 24))  # Nederlandse uren: elk uur, behalve midden in de nacht
 MINUUT = 7
 MANIFEST = 'https://dcschroder-alt.github.io/ricoweer-kaarten/weerbericht.json'
 

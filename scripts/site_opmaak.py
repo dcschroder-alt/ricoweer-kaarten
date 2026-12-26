@@ -52,7 +52,7 @@ def dagstrook(manifest):
 
 
 DAGWOORD = r'(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)'
-AANHEF = re.compile(r'^((?:Vandaag|Vanavond|Morgen|Overmorgen|(?:Eerste|Tweede) (?:kerst|paas|pinkster)dag|Oudejaarsdag|Nieuwjaarsdag|Koningsdag|Hemelvaartsdag|'
+AANHEF = re.compile(r'^((?:Vandaag|Vanavond en vannacht|Vanavond|Vannacht|Morgen|Overmorgen|(?:Eerste|Tweede) (?:kerst|paas|pinkster)dag|Oudejaarsdag|Nieuwjaarsdag|Koningsdag|Hemelvaartsdag|'
                     + DAGWOORD + r')(?:(?:, | en | tot en met | t/m )' + DAGWOORD + r')*)\b', re.I)
 
 
@@ -109,10 +109,58 @@ def op_dagcijfers(rows, dag, manifest):
     return [{**x, 'temperature_2m': pas(x['temperature_2m'])} if str(x.get('time', ''))[:10] == dag and isinstance(x.get('temperature_2m'), (int, float)) else x for x in rows]
 
 
+def dagdelen_randstad(rows, data, manifest):
+    """Dagdelen uit de pluimuren, geschaald naar de dagcijfers. Alleen de
+    windrichting en de bewolking in het donker komen uit de app."""
+    from uren import deel, geschaald, licht
+    from weer_detail import bft, period_stats
+    uren, uit, start = geschaald(manifest), '', date.fromisoformat(data['firstForecastDate'])
+    for i in range(2):
+        d, cellen = date.fromordinal(start.toordinal() + i), []
+        for naam, a, b in (('Nacht', 0, 6), ('Ochtend', 6, 12), ('Middag', 12, 18), ('Avond', 18, 24)):
+            s = deel(uren, d, a, b)
+            if not s:
+                return ''
+            app = period_stats(rows, d.isoformat(), a, b) if rows else None
+            nat, dag = s['rain'] if s['rain'] >= .15 and (s['kans'] is None or s['kans'] >= 25) else 0, licht(d, a, b)
+            if nat >= .3:
+                icoon = '🌧️' if nat >= 1 else '🌦️' if dag >= 2 and s['zon'] is not None and s['zon'] / dag > .25 else '🌧️'
+            elif dag >= 2 and s['zon'] is not None:
+                f = s['zon'] / dag
+                icoon = '☁️' if f <= .2 else '🌥️' if f < .4 else '⛅' if f < .6 else '🌤️' if f < .8 else '☀️'
+            else:
+                icoon = '☁️' if app and app['icon'] in ('☁️', '🌥️', '🌧️', '🌦️') else '🌙'
+            lo, hi, kracht = heel(s['lo']), heel(s['hi']), bft(s['wind']) if s['wind'] is not None else app['bft'] if app else None
+            wind = '—' if kracht is None else f'{app["direction"] if app else ""} {kracht} Bft'.strip()
+            regen = 'droog' if nat == 0 else '<1 mm' if nat < .95 else f'± {heel(nat)} mm'
+            stoot = f'<br>stoten {heel(s["stoot"])} km/u' if s['stoot'] is not None and s['stoot'] >= 45 else ''
+            cellen.append(cel(f'<strong>{naam}</strong><br><span style="font-size:26px;line-height:1.5">{icoon}</span><br>'
+                              f'<strong style="font-size:17px;white-space:nowrap">{lo if lo == hi else f"{lo}–{hi}"}°</strong><br>{escape(regen)}<br>{escape(wind)}{stoot}', 25))
+        uit += f'<h3>{escape(label(d).capitalize())}</h3>' + tabel([cellen])
+    return '<h2>Verloop van de dag</h2>' + uit
+
+
+def oudjaar(manifest):
+    from uren import oud_en_nieuw
+    n = oud_en_nieuw(manifest)
+    if not n:
+        return ''
+    tekst, ver, kans = n
+    rand = f'<h2>Oud en nieuw</h2><p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid {ROOD};border-radius:8px;padding:10px 12px;line-height:1.55;color:{INKT}">🎆 {escape(tekst)}</p>'
+    cijfer = f'Kans op neerslag tussen 23 en 2 uur: ongeveer {5 * heel(kans / 5)}%. ' if kans is not None else ''
+    return rand + klein(cijfer + ('Dit is een eerste indicatie en kan nog veranderen.' if ver >= 3 else ''))
+
+
 def dagdelen(data, manifest):
     from weer_detail import details, period_stats, whole, mm
     raw = details(data)
     rows = raw.get('hourly') or []
+    try:
+        eigen = dagdelen_randstad(rows if isinstance(rows, list) else [], data, manifest)
+        if eigen:
+            return eigen
+    except Exception as fout:
+        print(f'::warning::Dagdelen Randstad overgeslagen: {type(fout).__name__}: {fout}', flush=True)
     if not isinstance(rows, list) or not rows:
         return ''
     uit = ''
@@ -152,7 +200,7 @@ def feestdagen(manifest):
     return '<h2>Feestdagen in zicht</h2>' + tabel([tegels[i:i + 2] for i in range(0, len(tegels), 2)]) + klein('Dit is een eerste indicatie en kan nog flink veranderen.') if tegels else ''
 
 
-def uitschieters(manifest):
+def uitschieters(manifest, data=None):
     rijen = valid(manifest.get('days', []))[:10]
     if len(rijen) < 3:
         return ''
@@ -172,6 +220,16 @@ def uitschieters(manifest):
     buiten = re.match(r'🌳 [^:]+: ([^.]+)\.', outdoor_day(rijen[:5]))
     if buiten:
         regels.append(f'🌳 <strong>Beste dag om naar buiten te gaan:</strong> {escape(buiten.group(1))}')
+    try:
+        from uren import kansregels
+        regels += [f'{i} <strong>{escape(k)}:</strong> {escape(t)}' for i, k, t in kansregels(manifest, data or {})]
+        komma = lambda v: f'{v:.1f}'.replace('.', ',')
+        for r in reversed(manifest.get('records') or []):
+            d = date.fromisoformat(r['dag'])
+            regels.insert(0, f'🏆 <strong>Dagrecord {"in zicht" if r["verwacht"] else "mogelijk"} in De Bilt:</strong> {escape(holiday(d) or label(d))}, {r["naam"]}. '
+                          f'De verwachting is {komma(r["v"])}°, het record {komma(r["record"])}° uit {r["jaar"]}')
+    except Exception as fout:
+        print(f'::warning::Kansen of records overgeslagen: {type(fout).__name__}: {fout}', flush=True)
     return '<h2>Wat valt op de komende tien dagen</h2><ul>' + ''.join(f'<li>{r}</li>' for r in regels) + '</ul>'
 
 
@@ -213,7 +271,7 @@ def toelichting(data, eigen):
             else 'Het weerbericht en het overzicht zijn dit keer apart gemaakt en kunnen iets van elkaar afwijken.')
     return uitklap('Over deze verwachting', f'<p>{bron} De eerste twee dagen komen uit een mix van weermodellen. Daarna tellen ook de pluimen mee, en vanaf dag zes geldt de middelste uitkomst van alle pluimberekeningen.</p>'
                    '<p>Vanaf dag zes staat bij neerslag een bandbreedte, zoals 1–6 mm. Daar komt de middelste 60 procent van de berekeningen op uit.</p>'
-                   '<p>Het verloop per dagdeel en de vergelijking van weermodellen gelden voor een punt in het midden van het land.</p>'
+                   '<p>Het verloop per dagdeel past bij de dagcijfers; de windrichting en de vergelijking van weermodellen gelden voor een punt in het midden van het land. De dagrecords zijn die van De Bilt sinds 1901.</p>'
                    '<p>Weerdata: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Metingen: KNMI. Kaartondergrond: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers. '
                    'Let bij gevaarlijk weer op de <a href="https://www.knmi.nl/nederland-nu/weer/waarschuwingen">waarschuwingen van het KNMI</a>.</p>')
 
@@ -250,10 +308,11 @@ def pagina(data, manifest):
         veilig('Dagstrook', dagstrook, manifest),
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
+        veilig('Oud en nieuw', oudjaar, manifest),
         veilig('Weerkaart', kaarten, manifest),
         veilig('Dagdelen', dagdelen, data, manifest),
         veilig('Feestdagen', feestdagen, manifest),
-        veilig('Uitschieters', uitschieters, manifest),
+        veilig('Uitschieters', uitschieters, manifest, data),
         veilig('Terugblik', terugblik, manifest),
         veilig('Verdieping', verdieping, data, manifest),
         toelichting(data, bool(eigen)),

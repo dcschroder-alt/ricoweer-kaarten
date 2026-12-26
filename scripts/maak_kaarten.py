@@ -949,6 +949,26 @@ async def make_images() -> None:
         data.days[date].sun=sun;
         data.days[date].sunPercent=sunPercent;
       }
+      // Verwachting per uur voor de dagdelen, de avond en de nacht. Neerslag en
+      // zon horen bij het uur vóór het tijdstip. Fouten raken de pluimen niet.
+      try{
+        const tijden=(sites[0].hourly.time||[]).map(String),gem=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
+        const waarden=(v,i)=>sites.flatMap(site=>members[v].map(s=>site.hourly[v+'_'+s][i])).filter(Number.isFinite);
+        data.uren={};
+        for(let i=0;i<Math.min(120,tijden.length);i++){
+          const t=waarden('temperature_2m',i),r=waarden('precipitation',i),z=waarden('sunshine_duration',i);
+          if(t.length<10||r.length<10)continue;
+          data.uren[tijden[i].slice(0,16)]={t:medianOf(t),r:gem(r),k:100*r.filter(v=>v>=.1).length/r.length,z:z.length>=10?gem(z)/3600:null};
+        }
+        // Rond middernacht van oud en nieuw: 23 tot 2 uur, per ensemblelid.
+        const nul=tijden.findIndex(t=>/-01-01T00:00/.test(t));
+        if(nul>0&&tijden.length>nul+2){
+          const som=(v,site,s)=>{const a=[0,1,2].map(d=>site.hourly[v+'_'+s][nul+d]);return a.every(Number.isFinite)?a.reduce((x,y)=>x+y,0):null};
+          const nat=sites.flatMap(site=>members.precipitation.map(s=>som('precipitation',site,s))).filter(Number.isFinite);
+          const wit=sites.flatMap(site=>members.snowfall.map(s=>som('snowfall',site,s))).filter(Number.isFinite);
+          data.nieuwjaar={tijd:tijden[nul].slice(0,16),t:waarden('temperature_2m',nul),kans:nat.length>=10?100*nat.filter(v=>v>=.3).length/nat.length:null,sneeuw:wit.length>=10?100*wit.filter(v=>v>=.05).length/wit.length:null};
+        }
+      }catch(err){console.warn('Uurverwachting pluim niet beschikbaar',model,String(err))}
       return data;
     }finally{clearTimeout(timer)}
   };
@@ -1030,7 +1050,15 @@ async def make_images() -> None:
           }
         }
       }
-      return {model,days};
+      const uren={};let nieuwjaar=null;
+      try{
+        const tijden=(sites[0].hourly?.time||[]).map(String);
+        const mid=(veld,i)=>{const v=sites.flatMap(site=>Object.keys(site.hourly).filter(k=>k.startsWith(veld+'_member')).map(k=>site.hourly[k][i])).filter(Number.isFinite);return v.length>=10?medianOf(v):null};
+        const paar=i=>({w:mid('wind_speed_10m',i),g:fields.includes('wind_gusts_10m')?mid('wind_gusts_10m',i):null});
+        for(let i=0;i<Math.min(120,tijden.length);i++)uren[tijden[i].slice(0,16)]=paar(i);
+        const nul=tijden.findIndex(t=>/-01-01T00:00/.test(t));if(nul>0)nieuwjaar=paar(nul);
+      }catch(err){console.warn('Uurwind pluim niet beschikbaar',model,String(err))}
+      return {model,days,uren,nieuwjaar};
     }finally{clearTimeout(timer)}
   };
   const resultsPromise=Promise.all(models.map(async m=>{
@@ -1175,6 +1203,14 @@ async def make_images() -> None:
       wind:per(windStats('wind')),gust:per(windStats('gust')),daglengte:per(displayedDaylight),
       kans:{r1:chance('rain',x=>x>=1),r3:chance('rain',x=>x>=3),r10:chance('rain',x=>x>=10),s40:chance('sunPercent',x=>x>=40),s60:chance('sunPercent',x=>x>=60),s80:chance('sunPercent',x=>x>=80),
         vorst:chance('tn',x=>x<0),ijs:chance('tx',x=>x<0),sneeuw:chance('snow',x=>x>=.1),dek:chance('snowDepth',x=>x>=1),t20:chance('tx',x=>x>=20),t25:chance('tx',x=>x>=25),t30:chance('tx',x=>x>=30),g75:per(gustChance)},
+      ...(()=>{try{
+        const gem=a=>{const v=a.filter(Number.isFinite);return v.length?Math.round(v.reduce((s,x)=>s+x,0)/v.length*100)/100:null};
+        const uren={},tijden=[...new Set(available.flatMap(m=>Object.keys(m.uren||{})))].sort();
+        for(const t of tijden){const a=available.map(m=>m.uren?.[t]).filter(Boolean),w=windAvailable.map(m=>m.uren?.[t]).filter(Boolean);
+          uren[t]=[gem(a.map(v=>v.t)),gem(a.map(v=>v.r)),gem(a.map(v=>v.k)),gem(a.map(v=>v.z)),gem(w.map(v=>v.w)),gem(w.map(v=>v.g))]}
+        const n=available.map(m=>m.nieuwjaar).filter(v=>v&&v.t.length>=10),nw=windAvailable.map(m=>m.nieuwjaar).filter(Boolean);
+        return {uren,nieuwjaar:n.length?{tijd:n[0].tijd,t:[.2,.5,.8].map(q=>gem(n.map(v=>quantile(v.t,q)))),kans:gem(n.map(v=>v.kans)),sneeuw:gem(n.map(v=>v.sneeuw)),wind:gem(nw.map(v=>v.w)),stoot:gem(nw.map(v=>v.g))}:null};
+      }catch(err){console.warn('Uurdata niet beschikbaar',String(err));return {}}})(),
       bronnen:available.map(m=>modelName(m.model)),opgehaald:available.length?fetchedAt:null};
   }catch(err){console.warn('Pluimdata niet beschikbaar',String(err));}
   for(const horizon of [5,6,7,10,15]){

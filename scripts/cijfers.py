@@ -7,7 +7,8 @@ Icoontjes, cijfers, lijstjes en tekst gebruiken allemaal deze set. Ontbreekt de
 pluim voor een dag, dan blijft de modelmix staan. Geen nieuwe weerdata.
 """
 import math
-from datetime import date
+import re
+from datetime import date, datetime, timedelta
 
 from weer_extra import ensemble_by_date, finite, holiday, quantiles, valid
 
@@ -103,6 +104,7 @@ class Schrijver:
 
     def __init__(self, extra, kansen, vandaag):
         self.extra, self.kansen, self.vandaag, self.teller, self.vorige, self.vorige_wind = extra, kansen, vandaag, {}, None, None
+        self.nacht_beschreven, self.uren = set(), {}
 
     def kies(self, soort, opties):
         i = self.teller.get(soort, 0)
@@ -119,9 +121,16 @@ class Schrijver:
         sneeuw = self.kans('sneeuw', d) >= 40
         if n == 0:
             return zin + (' en blijft het droog.' if ',' not in zin else '. Het blijft droog.')
+        if n == 1 and sneeuw:
+            return zin + '. Er kan een enkele bui vallen, mogelijk ook met sneeuw.'
         if n == 1:
             return zin + '. ' + self.kies('n1', ('Er kan een enkele bui vallen, maar meestal is het droog.', 'Een buitje is mogelijk, al is het vaker droog dan nat.'))
         hoeveel = f'ongeveer {heel(r["rain"])} mm'
+        if self.uren:
+            from uren import buiten_overdag
+            deel = buiten_overdag(self.uren, d)
+            if deel:
+                return zin + f'. Overdag is het meestal droog; de neerslag valt vooral {"in de avond" if deel == "avond" else "in de nacht en vroege ochtend"}, samen {hoeveel}.'
         if sneeuw:
             return zin + f'. Er valt af en toe neerslag, samen {hoeveel}. Daarbij is ook sneeuw mogelijk.'
         if s >= 2:
@@ -138,7 +147,9 @@ class Schrijver:
         else:
             uit = self.kies('u', (f' Het wordt rond {t} graden.', f' De temperatuur komt uit op ongeveer {t} graden.'))
         m = heel(r['min'])
-        if m <= -1:
+        if d in self.nacht_beschreven:
+            pass  # de nacht ervoor staat al in de tekst
+        elif m <= -1:
             uit += f' Vroeg op de dag vriest het {"licht" if m > -5 else "matig" if m > -10 else "streng"}, rond {m} graden.'
         elif m <= 0:
             uit += ' Vroeg op de dag ligt de temperatuur rond het vriespunt.'
@@ -171,7 +182,7 @@ def samen(namen):
     return namen[0] if len(namen) == 1 else ', '.join(namen[:-1]) + ' en ' + namen[-1]
 
 
-def verder(rijen, ens, vandaag):
+def verder(rijen, ens, vandaag, sneeuw=None):
     """Dag 6-7: alleen grote lijnen, met bandbreedte."""
     qs = [quantiles(ens.get(d), 'tx') for _, d in rijen]
     tx = [heel(r['max']) for r, _ in rijen]
@@ -193,6 +204,9 @@ def verder(rijen, ens, vandaag):
         zin += 'Het lijkt droog te blijven.'
     if min(r['min'] for r, _ in rijen) < .5:
         zin += ' In de nachten is vorst mogelijk.'
+    kans = [(v, d) for _, d in rijen if finite(v := (sneeuw or {}).get(d.isoformat())) and v >= 30]
+    if kans:
+        zin += f' Op {naam(max(kans)[1], vandaag)} is er ook kans op sneeuw.' if len(kans) < len(rijen) else ' Er is ook kans op sneeuw.'
     return zin
 
 
@@ -222,7 +236,27 @@ def weerbericht(manifest, data):
     vandaag = date.fromisoformat(manifest['publishedAt'][:10])
     s = Schrijver(extra, manifest.get('kansen') or {}, vandaag)
     dicht = rijen[:5]
-    alineas = [s.dag(r, d) for r, d in dicht[:3]]
+    alineas, uren, nu = [], {}, datetime.fromisoformat(manifest['publishedAt'])
+    try:
+        from uren import avond_nacht, geschaald
+        uren = s.uren = geschaald(manifest)
+        # Vanaf 17 uur begint het bericht bij morgen; dan eerst de avond en nacht.
+        if start == vandaag + timedelta(days=1):
+            z = avond_nacht(uren, vandaag, False, vandaag, s.kies, vanaf=max(18, nu.hour + 1), sneeuw=s.kans('sneeuw', start), nu=True)
+            if z:
+                alineas.append(z)
+                s.nacht_beschreven.add(start)
+    except Exception as fout:
+        print(f'::warning::Avond en nacht niet beschreven: {type(fout).__name__}: {fout}', flush=True)
+        uren = s.uren = {}
+    for r, d in dicht[:3]:
+        zin, morgen = s.dag(r, d), d + timedelta(days=1)
+        if uren:
+            z = avond_nacht(uren, d, nat(r) >= 2, vandaag, s.kies, sneeuw=s.kans('sneeuw', morgen))
+            if z:
+                zin += ' ' + z
+                s.nacht_beschreven.add(morgen)
+        alineas.append(zin)
     rest = dicht[3:]
     if len(rest) == 2 and nat(rest[0][0]) == nat(rest[1][0]) and abs(lucht(*rest[0]) - lucht(*rest[1])) <= 1 and abs(rest[0][0]['max'] - rest[1][0]['max']) <= 2:
         (a, da), (b, db) = rest
@@ -236,5 +270,5 @@ def weerbericht(manifest, data):
     else:
         alineas += [s.dag(r, d) for r, d in rest]
     if rijen[5:]:
-        alineas.append(verder(rijen[5:], ensemble_by_date(manifest), vandaag))
-    return kop(rijen), alineas
+        alineas.append(verder(rijen[5:], ensemble_by_date(manifest), vandaag, s.kansen.get('sneeuw')))
+    return kop(rijen), [re.sub(r'(?<!en )(?<!\d)1 graden', '1 graad', a) for a in alineas]
