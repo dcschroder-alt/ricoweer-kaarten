@@ -1,4 +1,4 @@
-"""Grafieken van de komende 24 uur tot en met 10 dagen voor de site, uit de uren die al berekend zijn.
+"""Grafiek van de komende 72 uur voor de site, uit de uren die al berekend zijn.
 
 Temperatuur, kans op neerslag, zon en wind per uur (Randstad), geschaald naar
 dezelfde dagcijfers als de tekst en de dagstrook. Geen nieuwe weerdata.
@@ -11,7 +11,7 @@ from pluimen import B, INKT, KORT, LIJN, ZACHT, Doek
 from uren import G, K, T, W, Z, _zomer, geschaald
 from weer_detail import bft
 
-TERMIJNEN = (24, 48, 72, 120, 168, 240)
+TERMIJNEN = (72,)              # ook mogelijk: 24, 48, 120, 168 en 240
 L = R = 8                      # smalle marges: er zijn geen getallen langs de as
 ROOD, BLAUW, GEEL, NACHT = '#c8102e', '#2f8fd0', '#f5b921', '#e6ebf3'
 
@@ -144,11 +144,11 @@ def pagina(rij):
 
 
 async def maak_dagbeeld(uit, manifest, executable_path=None):
-    """24 uur is nodig; 48 en 72 uur vervallen als daarvoor uren ontbreken."""
+    """Zonder volledige uren komt er geen grafiek."""
     from playwright.async_api import async_playwright
     reeksen = {n: r for n in TERMIJNEN if (r := verzamel(manifest, n))}
-    if 24 not in reeksen:
-        raise ValueError('Uurgegevens voor 24 uur onvolledig')
+    if not reeksen:
+        raise ValueError('Uurgegevens onvolledig')
     beelden = {}
     async with async_playwright() as p:
         browser = await p.chromium.launch(**({'executable_path': executable_path} if executable_path else {}))

@@ -281,7 +281,7 @@ async def main():
     except Exception as exc:
         warn('Nieuwe pluimen niet gemaakt; bestaande pluimen blijven',exc)
     try:
-        # Grafieken van de komende 24, 48 en 72 uur; zonder uren verschijnt hij niet.
+        # Grafiek van de komende 72 uur; zonder uren verschijnt hij niet.
         from dagbeeld import maak_dagbeeld
         nieuw=await asyncio.wait_for(maak_dagbeeld(out,manifest),timeout=40)
         write_json(out/'weerbericht.json',nieuw)

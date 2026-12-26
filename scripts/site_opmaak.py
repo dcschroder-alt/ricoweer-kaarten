@@ -34,7 +34,7 @@ def cel(inhoud, breedte, tekst=13, vulling='8px 2px'):
 
 
 def dagstrook(manifest):
-    rijen = valid(manifest.get('days', []))[:10]
+    rijen = valid(manifest.get('days', []))[:5]
     if not rijen:
         return ''
     ens, eerste, cellen = ensemble_by_date(manifest), rijen[0]['d'], []
@@ -48,7 +48,7 @@ def dagstrook(manifest):
             f'<strong style="font-size:16px;color:{BLAUW}">{heel(r["min"])}°</strong><br>'
             f'<span style="font-size:12px">{escape(nat)}</span>', 20))
     uit = tabel([cellen[i:i + 5] + ['<td style="border:0"></td>'] * (5 - len(cellen[i:i + 5])) for i in range(0, len(cellen), 5)])
-    return uit + klein('Rood is het maximum, blauw het minimum. Bij de laatste vijf dagen staat de middelste uitkomst; de verwachting kan daar nog flink veranderen.')
+    return uit + klein('Rood is het maximum, blauw het minimum.')
 
 
 DAGWOORD = r'(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)'
@@ -170,18 +170,13 @@ def kort(manifest, data):
     return f'<p style="font-size:19px;line-height:1.5;color:{INKT}">{escape(zin)}</p>' if zin else ''
 
 
-def dag24(manifest):
-    assets, reeksen = manifest.get('assets', {}), manifest.get('uurgrafiek') or {}
-    if assets.get('dag24') != 'dag24.png' or '24' not in reeksen:
+def uurgrafiek(manifest):
+    tijden = (manifest.get('uurgrafiek') or {}).get('72')
+    if manifest.get('assets', {}).get('dag72') != 'dag72.png' or not tijden:
         return ''
-    def plaat(n):
-        a, b = (datetime.fromisoformat(t) for t in reeksen[n])
-        return beeld(f'dag{n}.png', f'Temperatuur, kans op neerslag, zon en wind per uur van {label(a.date())} {a.hour} uur tot {label(b.date())} {b.hour} uur')
-    uit = '<h2>De komende 24 uur</h2>' + plaat('24')
-    for n, naam in (('48', '48 uur'), ('72', '72 uur'), ('120', '5 dagen'), ('168', '7 dagen'), ('240', '10 dagen')):
-        if n in reeksen and assets.get(f'dag{n}') == f'dag{n}.png':
-            uit += uitklap(f'De komende {naam}', plaat(n), groep='ricoweer-uurtermijn')
-    return uit + klein('Randstad. De donkere vlakken zijn de avond en nacht. De temperatuur past bij de dagcijfers hierboven. Hoe verder vooruit, hoe onzekerder: daar zie je de middelste uitkomst.')
+    a, b = (datetime.fromisoformat(t) for t in tijden)
+    return ('<h2>De komende 72 uur</h2>' + beeld('dag72.png', f'Temperatuur, kans op neerslag, zon en wind per uur van {label(a.date())} {a.hour} uur tot {label(b.date())} {b.hour} uur')
+            + klein('Randstad. De donkere vlakken zijn de avond en nacht.'))
 
 
 def overzicht(manifest, soort):
@@ -236,8 +231,8 @@ def feestdagen(manifest):
     rijen = valid(manifest.get('days', []))
     if not rijen:
         return ''
-    eerste, laatste, ens, tegels = rijen[0]['d'], rijen[-1]['d'], ensemble_by_date(manifest), []
-    # Feestdagen binnen tien dagen staan al in de strook bovenaan.
+    eerste, laatste, ens, tegels = rijen[0]['d'], rijen[:7][-1]['d'], ensemble_by_date(manifest), []
+    # Feestdagen in de eerste week staan al in de tekst.
     for d, r in sorted(ens.items()):
         tx, tn = quantiles(r, 'tx'), quantiles(r, 'tn')
         if d <= laatste or not holiday(d) or not tx or not tn:
@@ -365,8 +360,8 @@ def pagina(data, manifest):
         veilig('In het kort', kort, manifest, data),
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest),
-        veilig('24 uur', dag24, manifest),
-        '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag24') else '',
+        veilig('72 uur', uurgrafiek, manifest),
+        '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag72') else '',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Oud en nieuw', oudjaar, manifest),

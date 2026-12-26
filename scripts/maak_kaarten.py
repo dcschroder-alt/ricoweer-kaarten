@@ -955,7 +955,7 @@ async def make_images() -> None:
         const tijden=(sites[0].hourly.time||[]).map(String),gem=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
         const waarden=(v,i)=>sites.flatMap(site=>members[v].map(s=>site.hourly[v+'_'+s][i])).filter(Number.isFinite);
         data.uren={};
-        for(let i=0;i<Math.min(265,tijden.length);i++){
+        for(let i=0;i<Math.min(120,tijden.length);i++){
           const t=waarden('temperature_2m',i),r=waarden('precipitation',i),z=waarden('sunshine_duration',i);
           if(t.length<10||r.length<10)continue;
           data.uren[tijden[i].slice(0,16)]={t:medianOf(t),r:gem(r),k:100*r.filter(v=>v>=.1).length/r.length,z:z.length>=10?gem(z)/3600:null};
@@ -1055,7 +1055,7 @@ async def make_images() -> None:
         const tijden=(sites[0].hourly?.time||[]).map(String);
         const mid=(veld,i)=>{const v=sites.flatMap(site=>Object.keys(site.hourly).filter(k=>k.startsWith(veld+'_member')).map(k=>site.hourly[k][i])).filter(Number.isFinite);return v.length>=10?medianOf(v):null};
         const paar=i=>({w:mid('wind_speed_10m',i),g:fields.includes('wind_gusts_10m')?mid('wind_gusts_10m',i):null});
-        for(let i=0;i<Math.min(265,tijden.length);i++)uren[tijden[i].slice(0,16)]=paar(i);
+        for(let i=0;i<Math.min(120,tijden.length);i++)uren[tijden[i].slice(0,16)]=paar(i);
         const nul=tijden.findIndex(t=>/-01-01T00:00/.test(t));if(nul>0)nieuwjaar=paar(nul);
       }catch(err){console.warn('Uurwind pluim niet beschikbaar',model,String(err))}
       return {model,days,uren,nieuwjaar};
