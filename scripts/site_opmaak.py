@@ -8,7 +8,7 @@ from datetime import date, datetime
 from html import escape, unescape
 
 from cijfers import gelijk, heel, neerslag, symbool, weerbericht
-from weer_extra import ensemble_by_date, holiday, label, outdoor_day, quantiles, rain_display, valid
+from weer_extra import ensemble_by_date, holiday, label, quantiles, rain_display, valid
 
 BASE = 'https://dcschroder-alt.github.io/ricoweer-kaarten/'
 KORT = 'ma di wo do vr za zo'.split()
@@ -78,7 +78,7 @@ def uitklap(titel, inhoud, open_=False, groep=None):
 
 
 def kaarten(manifest):
-    assets, dagen = manifest.get('assets', {}), valid(manifest.get('days', []))
+    assets = manifest.get('assets', {})
     morgen = assets.get('kaart_morgen')
     if not morgen:
         return ''
@@ -92,58 +92,6 @@ def kaarten(manifest):
     if assets.get('kaart_overmorgen'):
         uit += uitklap(naam(1, 'Overmorgen'), beeld(assets['kaart_overmorgen'], 'Weerkaart ' + naam(1, 'overmorgen')))
     return uit
-
-
-def op_dagcijfers(rows, dag, manifest):
-    """Schuif de uurtemperaturen zo dat het hoogste en laagste uur bij de dagcijfers passen."""
-    r = next((x for x in valid(manifest.get('days', [])) if x['date'] == dag), None)
-    t = [x['temperature_2m'] for x in rows if str(x.get('time', ''))[:10] == dag and isinstance(x.get('temperature_2m'), (int, float))]
-    if not r or len(t) < 23:
-        return rows
-    lo, hi = min(t), max(t)
-    # Bij een groot verschil of een vlakke dag alleen verschuiven of niets doen.
-    if abs(r['max'] - hi) > 2.5 or abs(r['min'] - lo) > 2.5:
-        return rows
-    f = (r['max'] - r['min']) / (hi - lo) if hi - lo >= 1 else 0
-    pas = (lambda v: r['min'] + (v - lo) * f) if .5 <= f <= 2 else (lambda v: v + r['max'] - hi)
-    return [{**x, 'temperature_2m': pas(x['temperature_2m'])} if str(x.get('time', ''))[:10] == dag and isinstance(x.get('temperature_2m'), (int, float)) else x for x in rows]
-
-
-def dagdelen_randstad(rows, data, manifest):
-    """Dagdelen uit de pluimuren, geschaald naar de dagcijfers. Alleen de
-    windrichting en de bewolking in het donker komen uit de app."""
-    from uren import beste_moment, deel, geschaald, licht
-    from weer_detail import bft, period_stats
-    uren, uit, start = geschaald(manifest), '', date.fromisoformat(data['firstForecastDate'])
-    for i in range(2):
-        d, cellen = date.fromordinal(start.toordinal() + i), []
-        for naam, a, b in (('Nacht', 0, 6), ('Ochtend', 6, 12), ('Middag', 12, 18), ('Avond', 18, 24)):
-            s = deel(uren, d, a, b)
-            if not s:
-                return ''
-            app = period_stats(rows, d.isoformat(), a, b) if rows else None
-            nat, dag = s['rain'] if s['rain'] >= .15 and (s['kans'] is None or s['kans'] >= 25) else 0, licht(d, a, b)
-            if nat >= .3:
-                icoon = '🌧️' if nat >= 1 else '🌦️' if dag >= 2 and s['zon'] is not None and s['zon'] / dag > .25 else '🌧️'
-            elif dag >= 2 and s['zon'] is not None:
-                f = s['zon'] / dag
-                icoon = '☁️' if f <= .2 else '🌥️' if f < .4 else '⛅' if f < .6 else '🌤️' if f < .8 else '☀️'
-            else:
-                icoon = '☁️' if app and app['icon'] in ('☁️', '🌥️', '🌧️', '🌦️') else '🌙'
-            lo, hi, kracht = heel(s['lo']), heel(s['hi']), bft(s['wind']) if s['wind'] is not None else app['bft'] if app else None
-            wind = '—' if kracht is None else f'{app["direction"] if app else ""} {kracht} Bft'.strip()
-            regen = 'droog' if nat == 0 else '<1 mm' if nat < .95 else f'± {heel(nat)} mm'
-            stoot = f'<br>stoten {heel(s["stoot"])} km/u' if s['stoot'] is not None and s['stoot'] >= 45 else ''
-            cellen.append(cel(f'<strong>{naam}</strong><br><span style="font-size:26px;line-height:1.5">{icoon}</span><br>'
-                              f'<strong style="font-size:17px;white-space:nowrap">{lo if lo == hi else f"{lo}–{hi}"}°</strong><br>{escape(regen)}<br>{escape(wind)}{stoot}', 25))
-        blok = tabel([cellen])
-        nu = datetime.fromisoformat(manifest['publishedAt'])
-        moment = beste_moment(uren, d, nu.hour + 1 if d == nu.date() else 8)
-        if moment:
-            blok += f'<p>🌳 <strong>Beste moment om naar buiten te gaan:</strong> {escape(moment)}</p>'
-        titel = label(d).capitalize()
-        uit += f'<h3>{escape(titel)}</h3>' + blok if i == 0 else uitklap(titel, blok)
-    return '<h2>Verloop van de dag</h2>' + uit
 
 
 KNMI_NU = 'https://www.knmi.nl/nederland-nu/weer/waarschuwingen'
@@ -179,6 +127,19 @@ def uurgrafiek(manifest):
             + klein('Randstad. De donkere vlakken zijn de avond en nacht.'))
 
 
+def buitenmoment(data, manifest):
+    """Het beste deel van de dag om naar buiten te gaan, voor de eerste twee dagen."""
+    from uren import beste_moment, geschaald
+    uren, start, nu, regels = geschaald(manifest), date.fromisoformat(data['firstForecastDate']), datetime.fromisoformat(manifest['publishedAt']), []
+    for i in range(2):
+        d = date.fromordinal(start.toordinal() + i)
+        zin = beste_moment(uren, d, nu.hour + 1 if d == nu.date() else 8)
+        if zin:
+            naam = 'Vandaag' if d == nu.date() else (holiday(d) or label(d).split()[0]).capitalize()
+            regels.append(f'<strong>{escape(naam)}:</strong> {escape(zin[:1].lower() + zin[1:])}')
+    return '<p>🌳 <strong>Beste moment om naar buiten te gaan</strong><br>' + '<br>'.join(regels) + '</p>' if regels else ''
+
+
 def overzicht(manifest, soort):
     import klimaat
     return getattr(klimaat, soort)(manifest, tabel, cel, klein)
@@ -193,38 +154,6 @@ def oudjaar(manifest):
     rand = f'<h2>Oud en nieuw</h2><p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid {ROOD};border-radius:8px;padding:10px 12px;line-height:1.55;color:{INKT}">🎆 {escape(tekst)}</p>'
     cijfer = f'Kans op neerslag tussen 23 en 2 uur: ongeveer {5 * heel(kans / 5)}%. ' if kans is not None else ''
     return rand + klein(cijfer + ('Dit is een eerste indicatie en kan nog veranderen.' if ver >= 3 else ''))
-
-
-def dagdelen(data, manifest):
-    from weer_detail import details, period_stats, whole, mm
-    raw = details(data)
-    rows = raw.get('hourly') or []
-    try:
-        eigen = dagdelen_randstad(rows if isinstance(rows, list) else [], data, manifest)
-        if eigen:
-            return eigen
-    except Exception as fout:
-        print(f'::warning::Dagdelen Randstad overgeslagen: {type(fout).__name__}: {fout}', flush=True)
-    if not isinstance(rows, list) or not rows:
-        return ''
-    uit = ''
-    for i, dag in enumerate(raw['dates'][:2]):
-        cellen, uren = [], op_dagcijfers(rows, dag, manifest)
-        for naam, a, b in (('Nacht', 0, 6), ('Ochtend', 6, 12), ('Middag', 12, 18), ('Avond', 18, 24)):
-            s = period_stats(uren, dag, a, b)
-            if not s:
-                cellen.append(cel(f'<strong>{naam}</strong><br>—', 25))
-                continue
-            lo, hi = whole(s['lo']), whole(s['hi'])
-            icoon = '🌙' if naam == 'Avond' and s['icon'] in ('☀️', '🌤️', '⛅') and date.fromisoformat(dag).month in (10, 11, 12, 1, 2, 3) else s['icon']
-            wind = '—' if s['bft'] is None else f'{s["direction"]} {s["bft"]} Bft'.strip()
-            nat = 'droog' if s['rain'] is not None and s['rain'] < .05 else mm(s['rain'])
-            stoot = f'<br>stoten {whole(s["gust"])} km/u' if s['gust'] is not None and s['gust'] >= 45 else ''
-            cellen.append(cel(f'<strong>{naam}</strong><br><span style="font-size:26px;line-height:1.5">{icoon}</span><br>'
-                              f'<strong style="font-size:17px;white-space:nowrap">{lo if lo == hi else lo + "–" + hi}°</strong><br>{nat}<br>{escape(wind)}{stoot}', 25))
-        if any('—' not in c for c in cellen):
-            uit += f'<h3>{escape(label(date.fromisoformat(dag)).capitalize())}</h3>' + tabel([cellen])
-    return '<h2>Verloop van de dag</h2>' + uit if uit else ''
 
 
 def feestdagen(manifest):
@@ -244,37 +173,23 @@ def feestdagen(manifest):
     return '<h2>Feestdagen in zicht</h2>' + tabel([tegels[i:i + 2] for i in range(0, len(tegels), 2)]) + klein('Dit is een eerste indicatie en kan nog flink veranderen.') if tegels else ''
 
 
-def uitschieters(manifest, data=None):
+def uitschieters(manifest):
+    """Alleen wat niet al in de samenvatting of het weerbericht staat."""
     rijen = valid(manifest.get('days', []))[:10]
     if len(rijen) < 3:
         return ''
-    eerste, ens = rijen[0]['d'], ensemble_by_date(manifest)
-    naam = lambda r: (holiday(r['d']) or label(r['d'])).lower() if not holiday(r['d']) else holiday(r['d'])
-    zon, warm = max(rijen, key=lambda r: r['sun']), max(rijen, key=lambda r: r['max'])
-    koud, nat = min(rijen, key=lambda r: r['min']), max(rijen, key=lambda r: r['rain'])
-    regels = []
+    naam = lambda r: holiday(r['d']) or label(r['d'])
+    zon, koud, regels = max(rijen, key=lambda r: r['sun']), min(rijen, key=lambda r: r['min']), []
+    komma = lambda v: f'{v:.1f}'.replace('.', ',')
+    for r in manifest.get('records') or []:
+        d = date.fromisoformat(r['dag'])
+        regels.append(f'🏆 <strong>Dagrecord {"in zicht" if r["verwacht"] else "mogelijk"} in De Bilt:</strong> {escape(holiday(d) or label(d))}, {r["naam"]}. '
+                      f'De verwachting is {komma(r["v"])}°, het record {komma(r["record"])}° uit {r["jaar"]}')
     if zon['sun'] >= 1:
         regels.append(f'☀️ <strong>Meeste zon:</strong> {escape(naam(zon))}, ongeveer {heel(zon["sun"])} uur')
-    if heel(warm['max']) - heel(min(r['max'] for r in rijen)) >= 2:
-        regels.append(f'🌡️ <strong>Warmste dag:</strong> {escape(naam(warm))}, rond {heel(warm["max"])}°')
     if koud['min'] < 5:
         regels.append(f'❄️ <strong>Koudste nacht:</strong> {escape(naam(koud))}, rond {heel(koud["min"])}°')
-    if nat['rain'] >= 1:
-        regels.append(f'💧 <strong>Natste dag:</strong> {escape(naam(nat))}, {escape(neerslag(nat, (nat["d"] - eerste).days, quantiles(ens.get(nat["d"]), "rain")))}')
-    buiten = re.match(r'🌳 [^:]+: ([^.]+)\.', outdoor_day(rijen[:5]))
-    if buiten:
-        regels.append(f'🌳 <strong>Beste dag om naar buiten te gaan:</strong> {escape(buiten.group(1))}')
-    try:
-        from uren import kansregels
-        regels += [f'{i} <strong>{escape(k)}:</strong> {escape(t)}' for i, k, t in kansregels(manifest, data or {})]
-        komma = lambda v: f'{v:.1f}'.replace('.', ',')
-        for r in reversed(manifest.get('records') or []):
-            d = date.fromisoformat(r['dag'])
-            regels.insert(0, f'🏆 <strong>Dagrecord {"in zicht" if r["verwacht"] else "mogelijk"} in De Bilt:</strong> {escape(holiday(d) or label(d))}, {r["naam"]}. '
-                          f'De verwachting is {komma(r["v"])}°, het record {komma(r["record"])}° uit {r["jaar"]}')
-    except Exception as fout:
-        print(f'::warning::Kansen of records overgeslagen: {type(fout).__name__}: {fout}', flush=True)
-    return '<h2>Wat valt op de komende tien dagen</h2><ul>' + ''.join(f'<li>{r}</li>' for r in regels) + '</ul>'
+    return '<h2>Wat valt op de komende tien dagen</h2><ul>' + ''.join(f'<li>{r}</li>' for r in regels) + '</ul>' if regels else ''
 
 
 def nieuws(manifest):
@@ -298,7 +213,7 @@ def verdieping(data, manifest):
                 uit += uitklap(kop + (' in De Bilt' if soort == 'maandblok' else ''), blok.group(2))
         except Exception as fout:
             print(f'::warning::Overzicht {soort} overgeslagen: {type(fout).__name__}', flush=True)
-    pluimen = [(n, f'pluimen-{n}dagen.png') for n in (5, 6, 7, 10) if assets.get(f'pluimen_{n}') == f'pluimen-{n}dagen.png']
+    pluimen = [(n, f'pluimen-{n}dagen.png') for n in (5, 10) if assets.get(f'pluimen_{n}') == f'pluimen-{n}dagen.png']
     if assets.get('pluimen') == 'pluimen.png':
         pluimen.append((15, 'pluimen.png'))
     for n, bestand in pluimen:
@@ -323,7 +238,7 @@ def toelichting(data, eigen):
             else 'Het weerbericht en het overzicht zijn dit keer apart gemaakt en kunnen iets van elkaar afwijken.')
     return uitklap('Over deze verwachting', f'<p>{bron} De eerste twee dagen komen uit een mix van weermodellen. Daarna tellen ook de pluimen mee, en vanaf dag zes geldt de middelste uitkomst van alle pluimberekeningen.</p>'
                    '<p>Vanaf dag zes staat bij neerslag een bandbreedte, zoals 1–6 mm. Daar komt de middelste 60 procent van de berekeningen op uit.</p>'
-                   '<p>Het verloop per dagdeel past bij de dagcijfers; de windrichting en de vergelijking van weermodellen gelden voor een punt in het midden van het land. De dagrecords zijn die van De Bilt sinds 1901.</p>'
+                   '<p>De vergelijking van weermodellen geldt voor een punt in het midden van het land. De dagrecords zijn die van De Bilt sinds 1901.</p>'
                    '<p>Weerdata: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Metingen: KNMI. Kaartondergrond: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers. '
                    'Let bij gevaarlijk weer op de <a href="https://www.knmi.nl/nederland-nu/weer/waarschuwingen">waarschuwingen van het KNMI</a>.</p>')
 
@@ -361,14 +276,14 @@ def pagina(data, manifest):
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest),
         veilig('72 uur', uurgrafiek, manifest),
+        veilig('Beste moment', buitenmoment, data, manifest),
         '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag72') else '',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Oud en nieuw', oudjaar, manifest),
         veilig('Weerkaart', kaarten, manifest),
-        veilig('Dagdelen', dagdelen, data, manifest),
         veilig('Feestdagen', feestdagen, manifest),
-        veilig('Uitschieters', uitschieters, manifest, data),
+        veilig('Uitschieters', uitschieters, manifest),
         veilig('Terugblik', terugblik, manifest),
         veilig('Verdieping', verdieping, data, manifest),
         toelichting(data, bool(eigen)),
