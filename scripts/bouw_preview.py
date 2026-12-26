@@ -258,6 +258,14 @@ async def main():
     except Exception as exc:
         warn('Dagrecords niet bepaald',exc)
     try:
+        # Maand- en jaaroverzicht van De Bilt uit KNMI-metingen.
+        from klimaat import maak as klimaat_maak
+        manifest['klimaat']=await asyncio.wait_for(asyncio.to_thread(klimaat_maak),timeout=15)
+        write_json(out/'weerbericht.json',manifest)
+        print('Klimaat:',json.dumps(manifest['klimaat'],ensure_ascii=False)[:500],flush=True)
+    except Exception as exc:
+        warn('Maand- en jaaroverzicht niet beschikbaar',exc)
+    try:
         # Keep a generous reserve inside the existing five-minute preview job.
         # If exporting variants times out, the original 15-day PNG remains.
         await asyncio.wait_for(build_plume_pngs(out,manifest),timeout=30)

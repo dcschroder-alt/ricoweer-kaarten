@@ -112,7 +112,7 @@ def op_dagcijfers(rows, dag, manifest):
 def dagdelen_randstad(rows, data, manifest):
     """Dagdelen uit de pluimuren, geschaald naar de dagcijfers. Alleen de
     windrichting en de bewolking in het donker komen uit de app."""
-    from uren import deel, geschaald, licht
+    from uren import beste_moment, deel, geschaald, licht
     from weer_detail import bft, period_stats
     uren, uit, start = geschaald(manifest), '', date.fromisoformat(data['firstForecastDate'])
     for i in range(2):
@@ -137,7 +137,34 @@ def dagdelen_randstad(rows, data, manifest):
             cellen.append(cel(f'<strong>{naam}</strong><br><span style="font-size:26px;line-height:1.5">{icoon}</span><br>'
                               f'<strong style="font-size:17px;white-space:nowrap">{lo if lo == hi else f"{lo}–{hi}"}°</strong><br>{escape(regen)}<br>{escape(wind)}{stoot}', 25))
         uit += f'<h3>{escape(label(d).capitalize())}</h3>' + tabel([cellen])
+        nu = datetime.fromisoformat(manifest['publishedAt'])
+        moment = beste_moment(uren, d, nu.hour + 1 if d == nu.date() else 8)
+        if moment:
+            uit += f'<p>🌳 <strong>Beste moment om naar buiten te gaan:</strong> {escape(moment)}</p>'
     return '<h2>Verloop van de dag</h2>' + uit
+
+
+KNMI_NU = 'https://www.knmi.nl/nederland-nu/weer/waarschuwingen'
+
+
+def waarschuwing(manifest, data):
+    """Opvallend blok als de eigen verwachting op gevaarlijk weer wijst. De
+    officiële code staat er bewust niet in: die kan elk moment veranderen."""
+    from uren import gevaar
+    redenen = gevaar(manifest, data)
+    if not redenen:
+        return ''
+    vandaag = datetime.fromisoformat(manifest['publishedAt']).date()
+    wanneer = lambda d: 'vandaag' if d == vandaag else 'op ' + (holiday(d) or label(d))
+    delen = [f'{w} {wanneer(d)}' for w, d in redenen]
+    lijst = delen[0] if len(delen) == 1 else ', '.join(delen[:-1]) + ' en ' + delen[-1]
+    return (f'<p style="background:#fff4d6;border:1px solid #e2b93b;border-left:6px solid #d98a00;border-radius:8px;padding:10px 12px;line-height:1.5;color:{INKT}">'
+            f'⚠️ <strong>Let op:</strong> er is kans op {escape(lijst)}. <a href="{KNMI_NU}">Bekijk of het KNMI een waarschuwing heeft gegeven</a>.</p>')
+
+
+def overzicht(manifest, soort):
+    import klimaat
+    return getattr(klimaat, soort)(manifest, tabel, cel, klein)
 
 
 def oudjaar(manifest):
@@ -302,8 +329,9 @@ def pagina(data, manifest):
         raise ValueError('Weerbericht onvolledig')
     kop, rest = bericht(titel, alineas).split('</h2>', 1)
     return ''.join([
-        klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad'),
+        klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad · <a href="{KNMI_NU}">Actuele waarschuwingen van het KNMI</a>'),
         kop + '</h2>',
+        veilig('Waarschuwing', waarschuwing, manifest, data),
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest),
         rest,
@@ -314,6 +342,8 @@ def pagina(data, manifest):
         veilig('Feestdagen', feestdagen, manifest),
         veilig('Uitschieters', uitschieters, manifest, data),
         veilig('Terugblik', terugblik, manifest),
+        veilig('Maandoverzicht', overzicht, manifest, 'maandblok'),
+        veilig('Jaaroverzicht', overzicht, manifest, 'jaarblok'),
         veilig('Verdieping', verdieping, data, manifest),
         toelichting(data, bool(eigen)),
     ])

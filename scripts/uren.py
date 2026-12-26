@@ -165,3 +165,56 @@ def kansregels(manifest, data):
         d = date.fromisoformat(max(dagen, key=lambda x: x['onweer'])['date'])
         uit.append(('⛈️', 'Kans op onweer', f'vooral op {wie(d)}'))
     return uit
+
+
+def beste_moment(uren, d, vanaf=8):
+    """Zin over het beste deel van de dag om naar buiten te gaan, of ''."""
+    midden, half = 13.67 if _zomer(d) else 12.67, daglengte(d) / 2
+    a, b = max(vanaf, 8, int(midden - half) + 1), min(21, int(midden + half) + 1)
+    if b - a < 3:
+        return ''
+    vak = {u: uren.get(_uur(d, u + 1)) for u in range(a, b)}
+    if not all(vak.values()) or not all(uren.get(_uur(d, u)) for u in range(a, b)):
+        return ''
+    zon = lambda u: vak[u][Z] if finite(vak[u][Z]) else 0
+    kans = lambda u: vak[u][K] if finite(vak[u][K]) else 100 if vak[u][R] >= .1 else 0
+    droog = lambda u: kans(u) < 30 and vak[u][R] < .15
+    blokken = [(i, j) for i in range(a, b) for j in range(i + 2, min(b, i + 5) + 1) if all(droog(u) for u in range(i, j))]
+    tijd = lambda i, j: f'tussen {i} en {j} uur'
+    if not blokken:
+        i = min(range(a, b - 2), key=lambda i: (round(sum(kans(u) for u in range(i, i + 3)) / 5), -sum(zon(u) for u in range(i, i + 3))))
+        k = max(kans(u) for u in range(i, i + 3))
+        if k >= 70:
+            return 'Overdag is er geen duidelijk droog moment.'
+        return f'De meeste kans op droog weer is {tijd(i, i + 3)}.'
+    # Lang en zonnig wint; bij gelijke zon telt het warmste deel van de dag.
+    def punten(p):
+        i, j = p
+        return sum(zon(u) + .25 + .02 * uren[_uur(d, u)][T] for u in range(i, j))
+    i, j = max(blokken, key=punten)
+    s, gem = sum(zon(u) for u in range(i, j)) / (j - i), heel(max(uren[_uur(d, u)][T] for u in range(i, j)))
+    alles = all(droog(u) for u in range(a, b))
+    weer = ('met de meeste zon' if alles else 'meestal droog en vrij zonnig') if s >= .5 else ('met af en toe zon' if alles else 'meestal droog met af en toe zon') if s >= .2 else ('droog, maar vrij grijs' if alles else 'meestal droog, maar vrij grijs')
+    return f'{hoofd_(tijd(i, j))}, {weer}, bij ongeveer {gem} {"graad" if abs(gem) == 1 else "graden"}.'
+
+
+def hoofd_(t):
+    return t[:1].upper() + t[1:]
+
+
+def gevaar(manifest, data):
+    """Redenen om de KNMI-waarschuwingen te bekijken, uit de eigen verwachting tot 48 uur vooruit."""
+    rijen, kans, uit = valid(manifest.get('days', [])), manifest.get('kansen') or {}, []
+    vandaag = date.fromisoformat(manifest['publishedAt'][:10])
+    extra = {x['date']: x for x in (data.get('localDetails') or {}).get('dagen', []) if isinstance(x, dict) and x.get('date')}
+    for r in rijen:
+        if not 0 <= (r['d'] - vandaag).days <= 2:
+            continue
+        v = lambda s: x if finite(x := (kans.get(s) or {}).get(r['date'])) else 0
+        e = extra.get(r['date']) or {}
+        for klopt, woord in ((v('stoten') >= 75 or v('g75') >= 40, 'zware windstoten'), (v('sneeuw') >= 60 and r['min'] <= 1.5, 'sneeuw'),
+                             (r['rain'] >= 30, 'veel regen'), (finite(e.get('onweer')) and e['onweer'] >= .25 and r['rain'] >= 1, 'onweer'),
+                             (r['max'] >= 35, 'grote hitte'), (r['min'] <= -10, 'strenge vorst')):
+            if klopt and woord not in [w for w, _ in uit]:
+                uit.append((woord, r['d']))
+    return uit
