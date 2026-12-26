@@ -1,7 +1,7 @@
 """Bepaal of er een publicatie nodig is.
 
 GitHub slaat geplande runs vaak over of start ze veel later. Daarom kijkt de
-workflow elke 20 minuten of het laatste publicatiemoment al is verwerkt. Is dat
+workflow (ook via uurklok.yml) een paar keer per uur of het laatste publicatiemoment al is verwerkt. Is dat
 niet zo (overgeslagen, vertraagd of mislukt), dan volgt alsnog een publicatie.
 """
 import json
@@ -43,7 +43,7 @@ def lees_publicatie():
 
 def main():
     nu = datetime.now(TZ)
-    if os.environ.get('GITHUB_EVENT_NAME') != 'schedule':
+    if os.environ.get('GITHUB_EVENT_NAME') != 'schedule' and os.environ.get('AUTOMATISCH') != 'true':
         uitkomst = True
         print('Handmatig gestart: altijd publiceren.')
     else:
