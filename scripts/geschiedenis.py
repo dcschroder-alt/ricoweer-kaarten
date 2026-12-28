@@ -20,6 +20,9 @@ STATIONS = {215: 'Voorschoten', 240: 'Schiphol', 260: 'De Bilt', 344: 'Rotterdam
 KNMI = 'https://www.daggegevens.knmi.nl/klimatologie/daggegevens'
 
 
+WIJZER = ('vorst', 'sneeuw', 'ijs', 't20', 't25', 't30', 'r10', 'g75')
+
+
 def lees(url, tijd=7):
     verzoek = urllib.request.Request(url, headers={'User-Agent': 'Ricoweer-geschiedenis/1.0', 'Cache-Control': 'no-cache'})
     with urllib.request.urlopen(verzoek, timeout=tijd) as r:
@@ -55,7 +58,16 @@ def momentopname(manifest):
         q = [quantiles(e, k) for k in ('tx', 'tn', 'rain')]
         dagen[r['date']] = {'s': r1(r['max'], r['min'], r['rain']), 'm': r1(m['max'], m['min'], m['rain']),
                             'p': r1(*(x[1] for x in q)) if all(q) else None}
-    return {'at': manifest['publishedAt'], 'dagen': dagen}
+    # Kansen voor de seizoenswijzer, om te zien of ze groeien of afnemen.
+    kansen = {k: {d: round(v) for d, v in w.items() if finite(v)} for k, w in (manifest.get('kansen') or {}).items() if k in WIJZER and isinstance(w, dict)}
+    return {'at': manifest['publishedAt'], 'dagen': dagen, 'kansen': kansen}
+
+
+def kansen_gisteren(h, nu):
+    """De kansen van ongeveer een etmaal eerder, per soort; leeg als die er niet zijn."""
+    oud = [(abs((nu - datetime.fromisoformat(v['at'])).total_seconds() / 3600 - 24), v) for v in h['verwachtingen']
+           if v.get('kansen') and 18 <= (nu - datetime.fromisoformat(v['at'])).total_seconds() / 3600 <= 42]
+    return min(oud, key=lambda x: x[0])[1]['kansen'] if oud else {}
 
 
 def opschonen(h, nu):
@@ -156,6 +168,7 @@ def bijwerken(manifest, basis, vorige=None, nu=None, haal=lees):
         controleer(h, nu, haal)
     except Exception as fout:
         print(f'::warning::KNMI-metingen niet beschikbaar: {type(fout).__name__}: {fout}', flush=True)
+    kort['kansenEerder'] = kansen_gisteren(h, nu)
     kort['controle'] = [{'dag': k, **h['controle'][k]} for k in sorted(h['controle'])[-7:]]
     if not any(v['at'] == manifest['publishedAt'] for v in h['verwachtingen']):
         h['verwachtingen'].append(momentopname(manifest))

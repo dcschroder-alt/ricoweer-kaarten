@@ -232,18 +232,29 @@ async def main():
     try:
         # Kansen op sneeuw en windstoten uit de pluimen, voor de tekst.
         pluim=json.loads((out/'pluimdata.json').read_text(encoding='utf-8'))
-        manifest['kansen']={**{k:pluim['kans'][k] for k in ('sneeuw','vorst','t25','t30','g75')},'stoten':{d:v[1] for d,v in pluim['gust'].items() if v}}
+        manifest['kansen']={**{k:pluim['kans'][k] for k in ('sneeuw','vorst','t25','t30','g75','ijs','t20','r10') if k in pluim['kans']},'stoten':{d:v[1] for d,v in pluim['gust'].items() if v}}
         # Uren vanaf vandaag voor de dagdelen, de avond en de nacht.
         manifest['uren'],manifest['nieuwjaar']=pluim.get('uren') or {},pluim.get('nieuwjaar')
         write_json(out/'weerbericht.json',manifest)
     except Exception as exc:
         warn('Kansen voor de tekst niet beschikbaar',exc)
     try:
+        # Zicht en windrichting voor oudejaarsnacht; doet buiten eind december niets.
+        from wijzer import nieuwjaarsnacht
+        nacht=await asyncio.wait_for(asyncio.to_thread(nieuwjaarsnacht,datetime.now(TZ)),timeout=12)
+        if nacht:
+            manifest['nieuwjaarsnacht']=nacht
+            write_json(out/'weerbericht.json',manifest)
+            print('Oudejaarsnacht:',nacht,flush=True)
+    except Exception as exc:
+        warn('Zicht en windrichting oud en nieuw niet beschikbaar',exc)
+    try:
         # Eerdere verwachtingen en KNMI-metingen: verandering en controle.
         from geschiedenis import bijwerken
         verloop,kort=await asyncio.wait_for(asyncio.to_thread(bijwerken,manifest,BASE,previous),timeout=35)
         (out/'geschiedenis.json').write_text(json.dumps(verloop,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
         manifest['terugblik']=kort
+        manifest['kansenEerder']=kort.pop('kansenEerder',None)
         write_json(out/'weerbericht.json',manifest)
         print('Terugblik:',json.dumps(kort,ensure_ascii=False)[:600],flush=True)
     except Exception as exc:

@@ -142,9 +142,26 @@ def oudjaar(manifest):
     if not n:
         return ''
     tekst, ver, kans = n
+    strook = ''
+    try:
+        from wijzer import extra_zin, nachttegels
+        tekst += extra_zin(manifest, ver)
+        tegels = nachttegels(manifest) if ver <= 5 else []
+        if len(tegels) >= 2:
+            strook = tabel([[cel(f'<strong>{k}</strong><br><strong style="font-size:19px;color:{ROOD if t >= 0 else BLAUW}">{heel(t)}°</strong><br>'
+                                 + (f'<span style="font-size:12px;color:{ZACHT}">voelt als {heel(g)}°</span><br>' if g is not None and t - g >= 1 else '')
+                                 + f'<span style="font-size:13px;color:{BLAUW}">☂ {5 * heel(p / 5)}%</span>' + (f'<br><span style="font-size:13px">💨 {b} Bft</span>' if b is not None else ''), 100 // len(tegels))
+                             for k, t, g, p, b in tegels]])
+    except Exception as fout:
+        print(f'::warning::Uren oud en nieuw overgeslagen: {type(fout).__name__}: {fout}', flush=True)
     rand = f'<h2>Oud en nieuw</h2><p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid {ROOD};border-radius:8px;padding:10px 12px;line-height:1.55;color:{INKT}">🎆 {escape(tekst)}</p>'
     cijfer = f'Kans op neerslag tussen 23 en 2 uur: ongeveer {5 * heel(kans / 5)}%. ' if kans is not None else ''
-    return rand + klein(cijfer + ('Dit is een eerste indicatie en kan nog veranderen.' if ver >= 3 else ''))
+    return rand + strook + klein(cijfer + ('☂ is de kans op neerslag in dat uur. ' if strook else '') + ('Dit is een eerste indicatie en kan nog veranderen.' if ver >= 3 else ''))
+
+
+def seizoenswijzer(manifest):
+    from wijzer import wijzerblok
+    return wijzerblok(manifest, klein, ZACHT, RAND)
 
 
 def feestdagen(manifest):
@@ -272,6 +289,7 @@ def pagina(data, manifest):
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Oud en nieuw', oudjaar, manifest),
         veilig('Weerkaart', kaarten, manifest),
+        veilig('Seizoenswijzer', seizoenswijzer, manifest),
         veilig('Feestdagen', feestdagen, manifest),
         veilig('Uitschieters', uitschieters, manifest),
         veilig('Terugblik', terugblik, manifest),
