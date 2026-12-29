@@ -340,6 +340,14 @@ async def main():
     except Exception as exc:
         warn('Weerbeeld niet gemaakt',exc)
     try:
+        # Zonneboog met opkomst, ondergang en daglengte.
+        from zonneboog import maak_zonneboog
+        nieuw=await asyncio.wait_for(maak_zonneboog(out,manifest),timeout=30)
+        write_json(out/'weerbericht.json',nieuw)
+        manifest.update(nieuw)
+    except Exception as exc:
+        warn('Zonneboog niet gemaakt',exc)
+    try:
         # EC46 in dezelfde stijl; bij een fout blijft het bestaande beeld.
         from ec46_beeld import maak_ec46
         await asyncio.wait_for(maak_ec46(out,manifest),timeout=25)

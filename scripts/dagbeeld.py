@@ -36,6 +36,16 @@ def verzamel(manifest, n=120):
     return rij, beste
 
 
+# Kleur van de temperatuurlijn: blauw bij kou, groen bij zacht weer, geel en rood bij warmte.
+TEMPKLEUR = ((-10, '#4b3fb0'), (-2, '#2b5fd0'), (3, '#2494d6'), (8, '#23a39a'), (13, '#7fae2e'), (18, '#e3a514'), (24, '#ea6a1c'), (30, '#d0202a'), (36, '#8e0f3a'))
+
+
+def tempverloop(y):
+    van, tot = TEMPKLEUR[-1][0], TEMPKLEUR[0][0]
+    stops = ''.join(f'<stop offset="{(van - t) / (van - tot):.3f}" stop-color="{k}"/>' for t, k in reversed(TEMPKLEUR))
+    return f'<linearGradient id="tl" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="{y(van):.1f}" y2="{y(tot):.1f}">{stops}</linearGradient>'
+
+
 def is_dag(t):
     midden, half = 13.67 if _zomer(t) else 12.67, daglengte(t.date()) / 2
     return midden - half <= t.hour + t.minute / 60 <= midden + half
@@ -111,7 +121,7 @@ def teken(rij, beste=(), symbolen=()):
     lijn = vloeiend([a for a, _ in punten], [b for _, b in punten])
     if lo < 0 < hi:
         d.uit.append(f'<line x1="{L}" x2="{B - R}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="{BLAUW}" stroke-dasharray="4 4"/>')
-    d.uit.append(f'<path d="{lijn}" fill="none" stroke="{ROOD}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>')
+    d.uit.append(f'{tempverloop(y)}<path d="{lijn}" fill="none" stroke="url(#tl)" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>')
     if lang:
         for a, b, _ in delen:
             if b - a < 14:

@@ -189,6 +189,21 @@ def vannacht(manifest):
             f'🌡️ {zin}' + (f'<br>{escape(v["regel"])}' if v['regel'] else '') + f'<br>🌙 {escape(maanzin(v["dag"]))}</p>')
 
 
+def sneeuwblok(manifest):
+    from sneeuw import kop as sneeuwkop, regels as sneeuwregels, verwachting
+    rij = verwachting(manifest)
+    if not rij:
+        return ''
+    regels = ''.join(f'<br>{escape(t)}' for t in sneeuwregels(rij))
+    return (f'<p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid #11a3cf;border-radius:8px;padding:10px 12px;line-height:1.6;color:{INKT}">'
+            f'<strong>❄️ Blijft de sneeuw liggen? {sneeuwkop(rij)}</strong>{regels}</p>')
+
+
+def zonneboog(manifest):
+    alt = (manifest.get('zonneboog') or {}).get('alt')
+    return beeld('zonneboog.png', alt) if alt and manifest.get('assets', {}).get('zonneboog') == 'zonneboog.png' else ''
+
+
 def sterren(manifest):
     from nacht import fasenaam, sterren as nachten, sterrenkop, zwermzin
     if not manifest.get('nachturen'):
@@ -217,7 +232,7 @@ def uurgrafiek(manifest):
     momenten = [f'{label(date.fromordinal(begin.toordinal() + i))} tussen {b[0]} en {b[1]} uur' for i, b in enumerate(x['beste']) if b]
     alt = 'Temperatuur, kans op neerslag, zon en wind per uur voor de komende vijf dagen.' + (' Beste moment buiten: ' + ', '.join(momenten) + '.' if momenten else '')
     return ('<h2>Vijf dagen in beeld</h2>' + beeld('dag120.png', alt)
-            + klein('Donkere vlakken: avond en nacht. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer.'))
+            + klein('Donkere vlakken: avond en nacht. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer. De temperatuurlijn is blauw bij kou, groen bij zacht weer en geel tot rood bij warmte.'))
 
 
 def overzicht(manifest, soort):
@@ -374,8 +389,10 @@ def pagina(data, manifest):
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest, data),
         veilig('Uurgrafiek', uurgrafiek, manifest),
+        veilig('Sneeuw', sneeuwblok, manifest),
         veilig('Vannacht', vannacht, manifest),
         veilig('Sterren kijken', sterren, manifest),
+        veilig('Zonneboog', zonneboog, manifest),
         '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag120') else '',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
