@@ -6,8 +6,9 @@ dezelfde dagcijfers als de tekst en de dagstrook. Geen nieuwe weerdata.
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from cijfers import daglengte, finite, gelijk, heel, valid
+from cijfers import daglengte, finite, gelijk, heel, symboolcode, valid
 from pluimen import B, INKT, KORT, LIJN, ZACHT, Doek
+from symbolen import SVG, SVG_NACHT, VERLOPEN
 from uren import G, K, T, W, Z, _zomer, beste_moment, geschaald
 from weer_detail import bft
 
@@ -53,7 +54,7 @@ def vloeiend(xs, ys, keer=4):
     return pad
 
 
-def teken(rij, beste=()):
+def teken(rij, beste=(), symbolen=()):
     n = len(rij) - 1
     d = Doek(list(range(n)))
     stap = (B - L - R) / n
@@ -78,6 +79,7 @@ def teken(rij, beste=()):
         d.uit.append(f'<line x1="{x(i):.1f}" x2="{x(i):.1f}" y1="30" y2="{onder_zon}" stroke="{"#9fb0bf" if sterk else LIJN}" stroke-width="{1.4 if sterk else 1}"/>')
         if not lang and (n < 72 or t.hour % 12 == 0):
             d.tekst(min(max(x(i), L + 6), B - R - 6), onder_zon + 21, t.hour, 17, INKT, 700 if sterk else 400, 'middle')
+    kopvan = len(d.uit)
     # Dagnamen boven het vlak.
     delen, vorige = [], 0
     for i, (t, _) in enumerate(rij[1:], 1):
@@ -91,6 +93,14 @@ def teken(rij, beste=()):
                 d.tekst((x(a) + x(b)) / 2, 22, f'{KORT[t.weekday()]} {t.day}', 17 if n < 240 else 14, INKT, 700, 'middle')
         elif (b - a) * stap >= 82:
             d.tekst((x(a) + x(b)) / 2, 22, vol[t.weekday()], 17, INKT, 700, 'middle')
+    # Symbolen: overdag midden in de dagkolom, de nacht kleiner op de grens tussen twee dagen.
+    plaatjes = []
+    if symbolen:
+        for uur, code, nacht in symbolen:
+            m = 27 if nacht else 42
+            plaatjes.append(f'<svg x="{x(uur) - m / 2:.1f}" y="{30 + (42 - m) / 2:.1f}" width="{m}" height="{m}" viewBox="0 0 64 64" fill="none">{(SVG_NACHT.get(code) if nacht else None) or SVG[code]}</svg>')
+    dagkop = d.uit[kopvan:]
+    del d.uit[kopvan:]
     # Temperatuur
     temps = [u[T] for _, u in rij]
     lo, hi = min(temps), max(temps)
@@ -170,13 +180,36 @@ def teken(rij, beste=()):
             d.uit.append(f'<rect x="{x(a) + 5:.1f}" y="{by + 4}" width="{x(b) - x(a) - 10:.1f}" height="30" rx="8" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
             d.tekst(m, by + 25, f'{van}–{tot} u', 17, '#ffffff' if droog else GROEN, 700, 'middle')
         einde = by + 50
-    return f'<svg width="{B}" height="{einde}" viewBox="0 0 {B} {einde}">{"".join(d.uit)}</svg>'
+    zak = 46 if symbolen else 0
+    return (f'<svg width="{B}" height="{einde + zak}" viewBox="0 0 {B} {einde + zak}"><defs>{VERLOPEN}</defs>{"".join(dagkop)}{"".join(plaatjes)}'
+            f'<g transform="translate(0 {zak})">{"".join(d.uit)}</g></svg>')
 
 
-def pagina(rij, beste=()):
+def dagsymbolen(manifest, rij):
+    """[(uur, code, nacht)] uit dezelfde uren als de grafiek; leeg als er iets ontbreekt."""
+    from weerbeeld import blokcode
+    m = gelijk(manifest)
+    uren, start, dagen = geschaald(m), rij[0][0], {r['d']: r for r in valid(m.get('days', []))}
+    natte = ('buitje', 'buien', 'lichteregen', 'regen', 'hevig', 'nattesneeuw', 'sneeuwbui', 'sneeuw')
+    kans = lambda t: ((manifest.get('kansen') or {}).get('sneeuw') or {}).get(t.date().isoformat()) or 0
+    uit = []
+    for i in range((len(rij) - 1) // 24):
+        d = start + timedelta(days=i)
+        code = blokcode(uren, d + timedelta(hours=8), d + timedelta(hours=18), kans(d))
+        if code in natte and d.date() in dagen:
+            # Valt er overdag iets, dan hetzelfde symbool als in de dagstrook.
+            heel_ = symboolcode(dagen[d.date()], d.date(), kans(d))
+            code = heel_ if heel_ in natte else code
+        uit.append((24 * i + 12, code, False))
+        if i:
+            uit.append((24 * i, blokcode(uren, d - timedelta(hours=4), d + timedelta(hours=6), kans(d), True), True))
+    return uit if all(c for _, c, _ in uit) else []
+
+
+def pagina(rij, beste=(), symbolen=()):
     return (f'<!doctype html><html lang="nl"><meta charset="utf-8"><style>*{{box-sizing:border-box}}body{{margin:0;background:#eee9e1;font-family:"Liberation Sans",Arial,Helvetica,sans-serif;color:{INKT}}}'
             '#p{width:512px;padding:16px;background:#ffffff}svg{display:block;font-family:inherit}</style>'
-            f'<div id="p">{teken(rij, beste)}</div></html>')
+            f'<div id="p">{teken(rij, beste, symbolen)}</div></html>')
 
 
 async def maak_dagbeeld(uit, manifest, executable_path=None):
@@ -191,7 +224,12 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
         try:
             page = await browser.new_page(viewport={'width': 512, 'height': 700}, device_scale_factor=2, java_script_enabled=False)
             for n, (rij, beste) in reeksen.items():
-                await page.set_content(pagina(rij, beste), wait_until='load', timeout=6000)
+                try:
+                    symbolen = dagsymbolen(manifest, rij)
+                except Exception as fout:
+                    symbolen = []
+                    print(f'::warning::Symbolen in de grafiek overgeslagen: {type(fout).__name__}: {fout}', flush=True)
+                await page.set_content(pagina(rij, beste, symbolen), wait_until='load', timeout=6000)
                 beelden[n] = await page.locator('#p').screenshot(type='png', animations='disabled', timeout=8000)
                 if len(beelden[n]) < 15000:
                     raise ValueError(f'Grafiek {n} uur lijkt leeg')

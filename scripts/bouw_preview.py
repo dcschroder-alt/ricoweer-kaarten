@@ -307,6 +307,15 @@ async def main():
     except Exception as exc:
         warn('Uurgrafieken niet gemaakt',exc)
     try:
+        # Tekening bovenaan de pagina; zonder uren begint de pagina gewoon met de tekst.
+        from weerbeeld import maak_weerbeeld
+        manifest['mistdagen']=[x['date'] for x in ((data or {}).get('localDetails') or {}).get('dagen') or [] if isinstance(x,dict) and x.get('mist') is True]
+        nieuw=await asyncio.wait_for(maak_weerbeeld(out,manifest),timeout=40)
+        write_json(out/'weerbericht.json',nieuw)
+        manifest.update(nieuw)
+    except Exception as exc:
+        warn('Weerbeeld niet gemaakt',exc)
+    try:
         # EC46 in dezelfde stijl; bij een fout blijft het bestaande beeld.
         from ec46_beeld import maak_ec46
         await asyncio.wait_for(maak_ec46(out,manifest),timeout=25)

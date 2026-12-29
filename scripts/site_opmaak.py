@@ -132,6 +132,21 @@ def kort(manifest, data):
     return f'<p style="font-size:19px;line-height:1.5;color:{INKT}">{escape(zin)}</p>' if zin else ''
 
 
+def weerbeeld(manifest):
+    alt = (manifest.get('weerbeeld') or {}).get('alt')
+    if manifest.get('assets', {}).get('weerbeeld') != 'weerbeeld.jpg' or not alt:
+        return ''
+    return beeld('weerbeeld.jpg', alt).replace(' loading="lazy"', '')
+
+
+def nachtsymbool(manifest, t, kans, uur):
+    """Klein symbool bij een tijdstip op oudejaarsavond."""
+    sneeuw = (manifest.get('nieuwjaar') or {}).get('sneeuw') or 0
+    code = 'nacht-half' if kans < 35 else 'nattesneeuw' if sneeuw >= 35 and t < 4 and not uur.startswith(('18', '20')) else 'nacht-buitje' if kans < 60 else 'regen'
+    bestand = (manifest.get('symbolen') or {}).get(code)
+    return f'<img src="{BASE}{bestand}" alt="" width="34" height="34" style="width:34px;height:34px;margin:2px auto"/><br>' if bestand else ''
+
+
 def uurgrafiek(manifest):
     x = (manifest.get('uurgrafiek') or {}).get('120')
     if manifest.get('assets', {}).get('dag120') != 'dag120.png' or not x:
@@ -160,7 +175,7 @@ def oudjaar(manifest):
         tekst += extra_zin(manifest, ver)
         tegels = nachttegels(manifest) if ver <= 5 else []
         if len(tegels) >= 2:
-            strook = tabel([[cel(f'<strong>{k}</strong><br><strong style="font-size:19px;color:{ROOD if t >= 0 else BLAUW}">{heel(t)}°</strong><br>'
+            strook = tabel([[cel(f'<strong>{k}</strong><br>{nachtsymbool(manifest, t, p, k)}<strong style="font-size:19px;color:{ROOD if t >= 0 else BLAUW}">{heel(t)}°</strong><br>'
                                  + (f'<span style="font-size:12px;color:{ZACHT}">voelt als {heel(g)}°</span><br>' if g is not None and t - g >= 1 else '')
                                  + f'<span style="font-size:13px;color:{BLAUW}">☂ {5 * heel(p / 5)}%</span>' + (f'<br><span style="font-size:13px">💨 {b} Bft</span>' if b is not None else ''), 100 // len(tegels))
                              for k, t, g, p, b in tegels]])
@@ -289,6 +304,7 @@ def pagina(data, manifest):
         raise ValueError('Weerbericht onvolledig')
     kop, rest = bericht(titel, alineas).split('</h2>', 1)
     return ''.join([
+        veilig('Weerbeeld', weerbeeld, manifest),
         klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad · <a href="{KNMI_NU}">Actuele waarschuwingen van het KNMI</a>'),
         kop + '</h2>',
         veilig('Waarschuwing', waarschuwing, manifest, data),

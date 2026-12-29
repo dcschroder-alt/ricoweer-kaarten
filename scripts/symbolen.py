@@ -105,6 +105,10 @@ async def maak_symbolen(uit, executable_path=None, maat=144):
                 await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, maat=maat).replace("<svg", "<svg style=display:block", 1)}</body>')
                 await q.screenshot(path=str(uit / f'symbool-{code}.png'), omit_background=True)
                 klaar[code] = f'symbool-{code}.png'
+            for code in SVG_NACHT:
+                await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, True, maat).replace("<svg", "<svg style=display:block", 1)}</body>')
+                await q.screenshot(path=str(uit / f'symbool-nacht-{code}.png'), omit_background=True)
+                klaar[f'nacht-{code}'] = f'symbool-nacht-{code}.png'
         finally:
             await b.close()
     return klaar
