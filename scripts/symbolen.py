@@ -12,7 +12,7 @@ def _verloop(naam, *kleuren, rond=False):
 VERLOPEN = (_verloop('rwsZon', '#fff0a0', '#ffd03a', '#ffa91a', rond=True) + _verloop('rwsStraal', '#ffc53a', '#ff9d14') + _verloop('rwsMaan', '#fff2bd', '#f3c557', rond=True)
             + _verloop('rwsWit', '#ffffff', '#f4f9fd', '#cfdfec') + _verloop('rwsAchter', '#dfe9f2', '#adc1d1')
             + _verloop('rwsGrijs', '#eef3f8', '#c5d3df', '#93a9bb') + _verloop('rwsDonker', '#b9c7d4', '#8299ad', '#566e84')
-            + _verloop('rwsDruppel', '#8fd4ff', '#2f97ec', '#1467c4') + _verloop('rwsFlits', '#ffe45c', '#ffb014')
+            + _verloop('rwsDruppel', '#5cb4fb', '#1f7fe0', '#0b4fae') + _verloop('rwsFlits', '#ffe45c', '#ffb014')
             + _verloop('rwsMist', '#b9c9d6', '#8fa6b8') + _verloop('rwsIJs', '#e4f8ff', '#7cc9f2'))
 
 _STRAAL = ''.join(f'<path d="M29.6 12.2 32 2.6l2.4 9.6a2.4 2.4 0 0 1-4.8 0Z" transform="rotate({h} 32 32)"/>' if h % 90 == 0
@@ -54,13 +54,20 @@ def _zet(inhoud, x, y, s):
 
 def _druppel(x, y, s=1.0):
     """Druppel met de punt op (x, y), iets schuin in de wind."""
-    return (f'<g transform="translate({x} {y}) rotate(18) scale({s})"><path d="M0 0C2.1 3.6 4 5.9 4 8.5a4 4 0 0 1-8 0C-4 5.9-2.1 3.6 0 0Z" fill="url(#rwsDruppel)" stroke="#1467c4" stroke-width=".7"/>'
+    return (f'<g transform="translate({x} {y}) rotate(18) scale({s})"><path d="M0 0C2.1 3.6 4 5.9 4 8.5a4 4 0 0 1-8 0C-4 5.9-2.1 3.6 0 0Z" fill="url(#rwsDruppel)" stroke="#0b4fae" stroke-width=".8"/>'
             '<path d="M-1.9 8.4c0 1 .5 1.7 1.3 2.1" stroke="#e3f5ff" stroke-width="1.1" stroke-linecap="round"/></g>')
 
 
-def _vlok(x, y, r=5.4):
-    arm = f'<path d="M0 0V{-r}M{-r * .3:.1f} {-r * .82:.1f}L0 {-r * .52:.1f}L{r * .3:.1f} {-r * .82:.1f}"/>'
-    return f'<g transform="translate({x} {y})" stroke="#3d9ee9" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + ''.join(f'<g transform="rotate({h})">{arm}</g>' for h in range(0, 360, 60)) + '</g>'
+def _vlok(x, y, r=11, draai=0):
+    """Groot sneeuwkristal: zes armen met zijtakken, in ijsblauw. Bewust heel anders dan een druppel."""
+    arm = f'M0 0V{-r}M{-r * .3:.1f} {-r * .9:.1f}L0 {-r * .58:.1f}L{r * .3:.1f} {-r * .9:.1f}'
+    armen = ''.join(f'<path d="{arm}" transform="rotate({h + draai})"/>' for h in range(0, 360, 60))
+    return (f'<g transform="translate({x} {y})" stroke-linecap="round" stroke-linejoin="round"><g stroke="#ffffff" stroke-width="{r * .5:.1f}">{armen}</g>'
+            f'<g stroke="#11a3cf" stroke-width="{r * .235:.2f}">{armen}</g></g>')
+
+
+def _bol(x, y, r=2.6):
+    return f'<circle cx="{x}" cy="{y}" r="{r}" fill="#ffffff" stroke="#11a3cf" stroke-width="1.5"/>'
 
 
 WIT = _wolk()
@@ -77,20 +84,20 @@ def _lucht(h):
         'licht': _zet(h, 0, 0, .88) + _zet(WIT, 24, 26, .6),
         'half': _zet(h, -1, -1, .76) + _zet(WIT, 11, 14, .82),
         'veel': _zet(h, 1, 0, .6) + _zet(WIT, 4, 10, .95),
-        'buitje': bui + _druppel(35, 46, .95),
-        'buien': bui + _druppel(25, 45, .95) + _druppel(37, 48, .95) + _druppel(49, 45, .95),
-        'sneeuwbui': _zet(h, 0, -1, .64) + _zet(WIT, 10, 4, .82) + _vlok(27, 53) + _vlok(43, 55),
+        'buitje': bui + _druppel(37, 44, 1.35),
+        'buien': bui + _druppel(25, 43.5, 1.15) + _druppel(38, 47.5, 1.15) + _druppel(51, 43.5, 1.15),
+        'sneeuwbui': _zet(h, 0, -1, .64) + _zet(WIT, 10, 4, .82) + _vlok(36, 49, 11.5) + _bol(19, 47) + _bol(54, 48),
     }
 
 
 HOOG = lambda wolk: _zet(wolk, 1, -7, .97)
 BASIS = {
     'bewolkt': _zet(ACHTER, 22, 1, .64) + _zet(WIT, 0, 9, .95),
-    'lichteregen': HOOG(GRIJS) + _druppel(27, 43, .95) + _druppel(42, 48, .95),
-    'regen': HOOG(GRIJS) + _druppel(19, 43, 1.05) + _druppel(33, 48, 1.05) + _druppel(48, 43, 1.05),
+    'lichteregen': HOOG(GRIJS) + _druppel(26, 42, 1.25) + _druppel(43, 46.5, 1.25),
+    'regen': HOOG(GRIJS) + _druppel(18, 42, 1.25) + _druppel(34, 46.5, 1.25) + _druppel(50, 42, 1.25),
     'hevig': HOOG(DONKER) + ''.join(_druppel(x, y, m) for x, y, m in ((14, 42, 1.05), (25, 47.5, 1.2), (37, 42, 1.05), (47, 47.5, 1.2), (57, 42, 1.0))),
-    'nattesneeuw': HOOG(GRIJS) + _vlok(17, 50) + _druppel(34, 44, 1.1) + _vlok(47, 52),
-    'sneeuw': HOOG(WIT) + _vlok(15, 48) + _vlok(32, 55, 6) + _vlok(48, 48),
+    'nattesneeuw': HOOG(GRIJS) + _vlok(20, 49, 11.5) + _druppel(46, 40, 1.65),
+    'sneeuw': _zet(WIT, 3, -8, .9) + _vlok(17, 46, 10.5) + _vlok(45, 47.5, 12.5) + _bol(30, 58.5),
     'ijzel': HOOG(GRIJS) + _druppel(20, 41, .9) + _druppel(33, 41, .9) + _druppel(46, 41, .9)
              + '<path d="M7 56.5h50a2.6 2.6 0 0 1 0 5.2H7a2.6 2.6 0 0 1 0-5.2Z" fill="url(#rwsIJs)" stroke="#4fa9dc" stroke-width="1.1"/><path d="M13 58.4h11M34 58.4h7" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>',
     'onweer': HOOG(DONKER) + _druppel(16, 43, 1) + _druppel(52, 43, 1) + FLITS,
@@ -143,7 +150,7 @@ async def maak_symbolen(uit, executable_path=None, maat=144, nachten=()):
                 # De maanvorm staat in de naam, zodat een oude versie in de browser nooit blijft hangen.
                 vorm = f'{"w" if wassend else "a"}{round(100 * k)}'
                 for code, inhoud in nachtset(k, wassend).items():
-                    naam = f'symbool-nacht-{code}-{vorm}.png'
+                    naam = f'symbool-nacht-{code}-{vorm}-v2.png'
                     if not (uit / naam).exists():
                         await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, maat=maat, inhoud=inhoud).replace("<svg", "<svg style=display:block", 1)}</body>')
                         await q.screenshot(path=str(uit / naam), omit_background=True)
