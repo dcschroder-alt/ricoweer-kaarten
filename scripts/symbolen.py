@@ -1,70 +1,96 @@
 """Eigen weersymbolen van Ricoweer. Dezelfde tekeningen staan in de app."""
 import asyncio
 
-ZON = '<g stroke="#f39a0c" stroke-width="3.6" stroke-linecap="round"><path d="M32 5v6M32 53v6M5 32h6M53 32h6M12.9 12.9l4.3 4.3M46.8 46.8l4.3 4.3M12.9 51.1l4.3-4.3M46.8 17.2l4.3-4.3"/></g><circle cx="32" cy="32" r="14.5" fill="#ffcb2e" stroke="#f39a0c" stroke-width="2.4"/><path d="M24 29a9 9 0 0 1 7-6.5" fill="none" stroke="#fff3c4" stroke-width="2.8" stroke-linecap="round"/>'
-MAAN = '<path d="M38 8A25 25 0 1 0 57 41 21 21 0 0 1 38 8Z" fill="#ffe08a" stroke="#c9962f" stroke-width="2.4" stroke-linejoin="round"/><circle cx="26" cy="36" r="3" fill="#efc965"/><circle cx="35" cy="46" r="2.2" fill="#efc965"/>'
-VORM = 'M17 47a12 12 0 0 1-1.6-23.9A17 17 0 0 1 48 20.6 13.4 13.4 0 0 1 48.5 47Z'
+def _verloop(naam, *kleuren, rond=False):
+    stops = ''.join(f'<stop offset="{n / (len(kleuren) - 1):.2f}" stop-color="{k}"/>' for n, k in enumerate(kleuren))
+    if rond:
+        return f'<radialGradient id="{naam}" cx=".38" cy=".32" r=".75">{stops}</radialGradient>'
+    return f'<linearGradient id="{naam}" x1="0" y1="0" x2="0" y2="1">{stops}</linearGradient>'
 
 
-def _wolk(vul='#f7fafd', rand='#7b95a9', licht='#ffffff'):
-    return (f'<path d="{VORM}" fill="{vul}" stroke="{rand}" stroke-width="2.4" stroke-linejoin="round"/>'
-            f'<path d="M19.5 24.5a12.4 12.4 0 0 1 9.5-8.6" fill="none" stroke="{licht}" stroke-width="2.8" stroke-linecap="round"/>')
+# Kleurverlopen staan een keer in de pagina; elk symbool verwijst ernaar.
+VERLOPEN = (_verloop('rwsZon', '#fff0a0', '#ffd03a', '#ffa91a', rond=True) + _verloop('rwsStraal', '#ffc53a', '#ff9d14') + _verloop('rwsMaan', '#fff2bd', '#f3c557', rond=True)
+            + _verloop('rwsWit', '#ffffff', '#f4f9fd', '#cfdfec') + _verloop('rwsAchter', '#dfe9f2', '#adc1d1')
+            + _verloop('rwsGrijs', '#eef3f8', '#c5d3df', '#93a9bb') + _verloop('rwsDonker', '#b9c7d4', '#8299ad', '#566e84')
+            + _verloop('rwsDruppel', '#8fd4ff', '#2f97ec', '#1467c4') + _verloop('rwsFlits', '#ffe45c', '#ffb014')
+            + _verloop('rwsMist', '#b9c9d6', '#8fa6b8') + _verloop('rwsIJs', '#e4f8ff', '#7cc9f2'))
+
+_STRAAL = ''.join(f'<path d="M29.6 12.2 32 2.6l2.4 9.6a2.4 2.4 0 0 1-4.8 0Z" transform="rotate({h} 32 32)"/>' if h % 90 == 0
+                  else f'<path d="M30 12.6 32 5.4l2 7.2a2 2 0 0 1-4 0Z" transform="rotate({h} 32 32)"/>' for h in range(0, 360, 45))
+ZON = (f'<g fill="url(#rwsStraal)" stroke="#ff9d14" stroke-width="1" stroke-linejoin="round">{_STRAAL}</g>'
+       '<circle cx="32" cy="32" r="14.6" fill="url(#rwsZon)" stroke="#f79a12" stroke-width="1.4"/>'
+       '<path d="M22.8 29.2a9.8 9.8 0 0 1 6.9-6.6" stroke="#fffbe2" stroke-width="2.6" stroke-linecap="round" opacity=".9"/>')
+MAAN = ('<path d="M37 8A25 25 0 1 0 57 41 21 21 0 0 1 37 8Z" fill="url(#rwsMaan)" stroke="#d9a63a" stroke-width="1.5" stroke-linejoin="round"/>'
+        '<path d="m50 9 1.6 4.4L56 15l-4.4 1.6L50 21l-1.6-4.4L44 15l4.4-1.6Z" fill="#ffd966" stroke="#d9a63a" stroke-width=".8" stroke-linejoin="round"/>')
+VORM = 'M16.5 47a11.6 11.6 0 0 1-2-23 17 17 0 0 1 32.6-3.6A13.5 13.5 0 0 1 48.5 47Z'
+
+
+def _wolk(vul='rwsWit', rand='#8fabc0', glans='#ffffff', schaduw='#a9c0d2'):
+    return (f'<path d="{VORM}" fill="url(#{vul})" stroke="{rand}" stroke-width="1.7" stroke-linejoin="round"/>'
+            f'<path d="M35.5 24.5a12.6 12.6 0 0 1 11.4-4" stroke="{schaduw}" stroke-width="1.7" stroke-linecap="round" opacity=".75"/>'
+            f'<path d="M18.8 23.6a12.8 12.8 0 0 1 9.4-8.5" stroke="{glans}" stroke-width="2.6" stroke-linecap="round" opacity=".95"/>')
 
 
 def _zet(inhoud, x, y, s):
     return f'<g transform="translate({x} {y}) scale({s})">{inhoud}</g>'
 
 
-def _druppel(x, y, l=8, k='#1d7fd6', d=3.8):
-    return f'<path d="M{x} {y}l{-l * .38:.1f} {l}" stroke="{k}" stroke-width="{d}" stroke-linecap="round"/>'
+def _druppel(x, y, s=1.0):
+    """Druppel met de punt op (x, y), iets schuin in de wind."""
+    return (f'<g transform="translate({x} {y}) rotate(18) scale({s})"><path d="M0 0C2.1 3.6 4 5.9 4 8.5a4 4 0 0 1-8 0C-4 5.9-2.1 3.6 0 0Z" fill="url(#rwsDruppel)" stroke="#1467c4" stroke-width=".7"/>'
+            '<path d="M-1.9 8.4c0 1 .5 1.7 1.3 2.1" stroke="#e3f5ff" stroke-width="1.1" stroke-linecap="round"/></g>')
 
 
-def _vlok(x, y, r=5):
-    a, b = r * .866, r * .5
-    return (f'<path d="M{x} {y - r}v{2 * r}M{x - a:.1f} {y - b:.1f}l{2 * a:.1f} {2 * b:.1f}M{x - a:.1f} {y + b:.1f}l{2 * a:.1f} {-2 * b:.1f}" '
-            f'stroke="#3f9be6" stroke-width="2.3" stroke-linecap="round"/>')
+def _vlok(x, y, r=5.4):
+    arm = f'<path d="M0 0V{-r}M{-r * .3:.1f} {-r * .82:.1f}L0 {-r * .52:.1f}L{r * .3:.1f} {-r * .82:.1f}"/>'
+    return f'<g transform="translate({x} {y})" stroke="#3d9ee9" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + ''.join(f'<g transform="rotate({h})">{arm}</g>' for h in range(0, 360, 60)) + '</g>'
 
 
-GRIJS = _wolk('#c9d5df', '#6b8598', '#e8eff4')
-DONKER = _wolk('#9fb1c0', '#546f84', '#c9d5df')
 WIT = _wolk()
-FLITS = '<path d="M35 35.5 25.5 49h7L29 61.5 41.5 46h-7.4l4.4-10.5Z" fill="#ffc21a" stroke="#d98500" stroke-width="1.8" stroke-linejoin="round"/>'
+ACHTER = _wolk('rwsAchter', '#8ba5b9', '#f4f8fb', '#8ba5b9')
+GRIJS = _wolk('rwsGrijs', '#7690a4', '#ffffff', '#7f98ab')
+DONKER = _wolk('rwsDonker', '#4a6277', '#d9e3ec', '#4f677c')
+FLITS = '<path d="M36.5 33 24.5 48.4h7.3L27.6 62 42 45.2h-7.7L40 33Z" fill="url(#rwsFlits)" stroke="#e08a00" stroke-width="1.3" stroke-linejoin="round"/>'
 
 
 def _lucht(h):
     """h is de zon of de maan."""
+    bui = _zet(h, 0, -1, .64) + _zet(GRIJS, 10, 4, .82)
     return {
-        'licht': _zet(h, 0, 0, .86) + _zet(WIT, 23, 25, .62),
-        'half': _zet(h, -1, -1, .74) + _zet(WIT, 11, 14, .82),
-        'veel': _zet(h, 1, 0, .58) + _zet(WIT, 4, 10, .95),
-        'buien': _zet(h, 0, -1, .62) + _zet(GRIJS, 9, 5, .84) + _druppel(27, 49) + _druppel(40, 49),
-        'sneeuwbui': _zet(h, 0, -1, .62) + _zet(WIT, 9, 5, .84) + _vlok(26, 54) + _vlok(42, 54),
+        'licht': _zet(h, 0, 0, .88) + _zet(WIT, 24, 26, .6),
+        'half': _zet(h, -1, -1, .76) + _zet(WIT, 11, 14, .82),
+        'veel': _zet(h, 1, 0, .6) + _zet(WIT, 4, 10, .95),
+        'buitje': bui + _druppel(35, 46, .95),
+        'buien': bui + _druppel(25, 45, .95) + _druppel(37, 48, .95) + _druppel(49, 45, .95),
+        'sneeuwbui': _zet(h, 0, -1, .64) + _zet(WIT, 10, 4, .82) + _vlok(27, 53) + _vlok(43, 55),
     }
 
 
-HOOG = lambda wolk: _zet(wolk, 1, -5, .97)
+HOOG = lambda wolk: _zet(wolk, 1, -7, .97)
 BASIS = {
-    'bewolkt': _zet(GRIJS, 22, 2, .62) + _zet(WIT, 0, 9, .95),
-    'regen': HOOG(GRIJS) + _druppel(21, 46) + _druppel(34, 46) + _druppel(47, 46),
-    'hevig': HOOG(DONKER) + ''.join(_druppel(x, y, 9, '#1f7fd8', 4) for x, y in ((18, 45), (29, 49), (40, 45), (51, 49))),
-    'nattesneeuw': HOOG(GRIJS) + _vlok(20, 51) + _druppel(35, 46) + _vlok(47, 51),
-    'sneeuw': HOOG(WIT) + _vlok(18, 50, 5) + _vlok(32, 56, 5) + _vlok(46, 50, 5),
-    'ijzel': HOOG(GRIJS) + _druppel(21, 45, 7) + _druppel(34, 45, 7) + _druppel(47, 45, 7) + '<path d="M11 59h42" stroke="#7fc6ee" stroke-width="4.4" stroke-linecap="round"/><path d="M17 58.4h10M36 58.4h8" stroke="#eaf8ff" stroke-width="1.6" stroke-linecap="round"/>',
-    'onweer': HOOG(DONKER) + FLITS + _druppel(18, 46, 8) + _druppel(50, 46, 8),
-    'mist': _zet(WIT, 5, -4, .84) + '<path d="M9 42h38M17 50h38M11 58h32" stroke="#8ba1b2" stroke-width="4.2" stroke-linecap="round"/>',
+    'bewolkt': _zet(ACHTER, 22, 1, .64) + _zet(WIT, 0, 9, .95),
+    'lichteregen': HOOG(GRIJS) + _druppel(27, 43, .95) + _druppel(42, 48, .95),
+    'regen': HOOG(GRIJS) + _druppel(19, 43, 1.05) + _druppel(33, 48, 1.05) + _druppel(48, 43, 1.05),
+    'hevig': HOOG(DONKER) + ''.join(_druppel(x, y, m) for x, y, m in ((14, 42, 1.05), (25, 47.5, 1.2), (37, 42, 1.05), (47, 47.5, 1.2), (57, 42, 1.0))),
+    'nattesneeuw': HOOG(GRIJS) + _vlok(17, 50) + _druppel(34, 44, 1.1) + _vlok(47, 52),
+    'sneeuw': HOOG(WIT) + _vlok(15, 48) + _vlok(32, 55, 6) + _vlok(48, 48),
+    'ijzel': HOOG(GRIJS) + _druppel(20, 41, .9) + _druppel(33, 41, .9) + _druppel(46, 41, .9)
+             + '<path d="M7 56.5h50a2.6 2.6 0 0 1 0 5.2H7a2.6 2.6 0 0 1 0-5.2Z" fill="url(#rwsIJs)" stroke="#4fa9dc" stroke-width="1.1"/><path d="M13 58.4h11M34 58.4h7" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>',
+    'onweer': HOOG(DONKER) + _druppel(16, 43, 1) + _druppel(52, 43, 1) + FLITS,
+    'mist': _zet(WIT, 5, -5, .86) + '<g fill="url(#rwsMist)"><rect x="5" y="39" width="42" height="4.6" rx="2.3"/><rect x="15" y="47" width="44" height="4.6" rx="2.3"/><rect x="8" y="55" width="36" height="4.6" rx="2.3"/></g>',
 }
 SVG = {'zon': ZON, **_lucht(ZON), **BASIS}
 SVG_NACHT = {'zon': MAAN, **_lucht(MAAN)}
-NAAM = {'zon': 'Zonnig', 'licht': 'Vrij zonnig', 'half': 'Zon en wolken', 'veel': 'Veel bewolking', 'bewolkt': 'Bewolkt', 'buien': 'Buien en zon',
+NAAM = {'zon': 'Zonnig', 'licht': 'Vrij zonnig', 'half': 'Zon en wolken', 'veel': 'Veel bewolking', 'bewolkt': 'Bewolkt', 'buitje': 'Een enkele bui', 'buien': 'Buien en zon', 'lichteregen': 'Lichte regen',
         'regen': 'Regen', 'hevig': 'Veel regen', 'nattesneeuw': 'Natte sneeuw', 'sneeuwbui': 'Sneeuwbuien', 'sneeuw': 'Sneeuw', 'ijzel': 'IJzel',
         'onweer': 'Onweer', 'mist': 'Mist'}
-EMOJI = {'zon': '☀️', 'licht': '🌤️', 'half': '⛅', 'veel': '🌥️', 'bewolkt': '☁️', 'buien': '🌦️', 'regen': '🌧️', 'hevig': '🌧️', 'nattesneeuw': '🌨️',
+EMOJI = {'zon': '☀️', 'licht': '🌤️', 'half': '⛅', 'veel': '🌥️', 'bewolkt': '☁️', 'buitje': '🌦️', 'buien': '🌦️', 'lichteregen': '🌧️', 'regen': '🌧️', 'hevig': '🌧️', 'nattesneeuw': '🌨️',
          'sneeuwbui': '🌨️', 'sneeuw': '🌨️', 'ijzel': '🌧️', 'onweer': '⛈️', 'mist': '🌫️'}
 
 
 def svg(code, nacht=False, maat=64):
     inhoud = (SVG_NACHT.get(code) if nacht else None) or SVG[code]
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="{maat}" height="{maat}" fill="none">{inhoud}</svg>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="{maat}" height="{maat}" fill="none"><defs>{VERLOPEN}</defs>{inhoud}</svg>'
 
 
 async def maak_symbolen(uit, executable_path=None, maat=144):

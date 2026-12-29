@@ -40,7 +40,7 @@ def weersymbool(r, manifest, extra):
     code = symboolcode(r, d, ((manifest.get('kansen') or {}).get('sneeuw') or {}).get(d.isoformat()), e.get('onweer'), e.get('mist') is True)
     bestand = (manifest.get('symbolen') or {}).get(code)
     if bestand:
-        return f'<img src="{BASE}{bestand}" alt="{NAAM[code]}" width="44" height="44" style="width:44px;height:44px;margin:6px auto"/>'
+        return f'<img src="{BASE}{bestand}" alt="{NAAM[code]}" width="44" height="44" style="width:44px;height:44px;margin:6px auto"/><br>'
     return f'<span style="font-size:26px;line-height:1.5">{EMOJI[code]}</span><br>'
 
 

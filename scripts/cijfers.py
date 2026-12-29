@@ -77,7 +77,10 @@ def symboolcode(rij, d, sneeuw=None, onweer=None, mist=False):
             return 'onweer'
         if rij['rain'] >= 10 and s < 2:
             return 'hevig'
-        return 'buien' if s >= (2 if n == 3 else 1) else 'regen'
+        zon = s >= (2 if n == 3 else 1)
+        if n == 1:
+            return 'buitje' if zon else 'lichteregen'
+        return 'buien' if zon else 'regen'
     if mist and s <= 1:
         return 'mist'
     return ('bewolkt', 'veel', 'half', 'licht', 'zon')[s]
