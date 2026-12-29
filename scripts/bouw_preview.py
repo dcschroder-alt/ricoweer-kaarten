@@ -238,13 +238,14 @@ async def main():
         write_json(out/'weerbericht.json',manifest)
     except Exception as exc:
         warn('Kansen voor de tekst niet beschikbaar',exc)
+    nachttaak=None
     try:
-        # Bewolking, dauwpunt en zicht per uur, voor de nacht. Zonder deze uren vallen alleen krabben en sterren weg.
+        # Bewolking, dauwpunt en zicht per uur, voor de nacht. Loopt op de achtergrond;
+        # het resultaat wordt verderop opgehaald, vlak voordat het nodig is.
         from nacht import haal_uren
-        manifest['nachturen']=await asyncio.wait_for(asyncio.to_thread(haal_uren),timeout=75)
-        write_json(out/'weerbericht.json',manifest)
+        nachttaak=asyncio.create_task(asyncio.to_thread(haal_uren))
     except Exception as exc:
-        warn('Nachturen niet beschikbaar',exc)
+        warn('Nachturen niet gestart',exc)
     try:
         # Eigen weersymbolen; zonder deze bestanden gebruikt de pagina gewone tekens.
         from symbolen import maak_symbolen
@@ -305,6 +306,22 @@ async def main():
         manifest.update(vernieuwd)
     except Exception as exc:
         warn('Nieuwe pluimen niet gemaakt; bestaande pluimen blijven',exc)
+    try:
+        from nacht import bewaarde_uren
+        nu_=datetime.now(TZ)
+        try:
+            manifest['nachturen']=await asyncio.wait_for(nachttaak,timeout=60)
+            manifest['nachturenVan']=nu_.isoformat()
+        except Exception as exc:
+            bewaard=bewaarde_uren(previous,nu_)
+            if not bewaard:
+                raise
+            manifest['nachturen'],manifest['nachturenVan']=bewaard
+            print(f'Nachturen van vorige publicatie gebruikt ({type(exc).__name__})',flush=True)
+        write_json(out/'weerbericht.json',manifest)
+    except Exception as exc:
+        # Zonder deze uren vallen alleen krabben en sterren weg.
+        warn('Nachturen niet beschikbaar',exc)
     try:
         # Grafiek van de komende 72 uur; zonder uren verschijnt hij niet.
         from dagbeeld import maak_dagbeeld

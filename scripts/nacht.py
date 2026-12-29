@@ -125,20 +125,28 @@ def haal_uren(haal=None):
            '&timezone=Europe%2FAmsterdam&wind_speed_unit=kmh&forecast_days=8&past_days=1')
     if haal is None:
         def haal(u):
-            for poging in range(3):
+            for poging in range(4):
                 try:
-                    with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Ricoweer/1.0'}), timeout=8) as r:
+                    with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Ricoweer/1.0'}), timeout=10) as r:
                         return json.load(r)
                 except Exception as fout:
                     print(f'Nachturen poging {poging + 1}: {type(fout).__name__}: {fout}', flush=True)
-                    if poging == 2:
+                    if poging == 3:
                         raise
-                    time.sleep(22)
+                    time.sleep(12)
     h = haal(url)['hourly']
     uit = {t: [h[v][i] if finite(h[v][i]) else None for v in VELDEN] for i, t in enumerate(h['time'])}
     if sum(1 for x in uit.values() if finite(x[0]) and finite(x[2])) < 48:
         raise ValueError('Nachturen onvolledig')
     return uit
+
+
+def bewaarde_uren(vorige, nu):
+    """Uren uit de vorige publicatie, als die hooguit negen uur oud zijn. Anders None."""
+    v, opgehaald = vorige or {}, (vorige or {}).get('nachturenVan')
+    if not v.get('nachturen') or not opgehaald or not 0 <= (nu - datetime.fromisoformat(opgehaald)).total_seconds() <= 9 * 3600:
+        return None
+    return v['nachturen'], opgehaald
 
 
 class Nacht:
@@ -269,7 +277,9 @@ def vannacht(manifest):
     laag_t, laag = min(kern, key=lambda p: (round(p[1]['t'], 1), p[0]))
     avond = n.uur(max(b + timedelta(hours=21), begin)) or laag
     g = heel(laag['t'])
-    koel = (f'Het koelt vannacht nauwelijks af, tot rond {g}°.' if avond['t'] - laag['t'] < 1 and g > 0 else
+    nacht3 = n.uur(b + timedelta(hours=27)) if b + timedelta(hours=27) >= begin else None
+    koel = (f'Het koelt vannacht niet af. Het wordt juist iets zachter, rond {heel(nacht3["t"])}°.' if nacht3 and g > 0 and avond['t'] <= laag['t'] and nacht3['t'] - avond['t'] >= 1 else
+            f'Het koelt vannacht nauwelijks af, tot rond {g}°.' if avond['t'] - laag['t'] < 1 and g > 0 else
             f'Het koudst is het rond {laag_t.hour} uur, ongeveer {g}°.')
     advies, zinnen = krabben(n, b)
     zomer = d.month in (5, 6, 7, 8, 9) and advies in (None, 'nee')
@@ -331,6 +341,8 @@ def sterren(manifest, aantal=5):
             if best:
                 break
         k, wassend = maanfase(middernacht(d))
+        if best and best[2] == 'goed' and best[1] - best[0] < 3:
+            best = (best[0], best[1], 'redelijk')      # een korte opklaring is geen goede sterrennacht
         r = {'dag': d, 'soort': best[2] if best else 'slecht', 'k': k, 'wassend': wassend}
         if best:
             r['van'], r['tot'] = vak[best[0]][0], vak[best[1] - 1][0] + 1
