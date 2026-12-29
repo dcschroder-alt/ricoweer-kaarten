@@ -120,10 +120,4 @@ def main():
     result=request(url,token,{'content':body})
     if str(result.get('ID'))!=page: raise ValueError('Onverwacht antwoord WordPress')
     print('WordPress bijgewerkt')
-    try:
-        from weer_artikelen import publish_drafts
-        from cijfers import gelijk as zelfde_cijfers
-        publish_drafts(request, f'https://public-api.wordpress.com/rest/v1.1/sites/{SITE}/posts', token, zelfde_cijfers(manifest))
-    except Exception as exc:
-        print('::warning::Weerconcepten niet voltooid: '+type(exc).__name__)
 if __name__=='__main__': main()

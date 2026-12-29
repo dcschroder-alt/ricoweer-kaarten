@@ -72,11 +72,10 @@ def teken(rij, beste=(), symbolen=()):
     om, blok = (24, 24) if lang else (3, 3) if n == 24 else (6, 6)       # afstand tussen de getallen in uren
     spleet, groot = (1, 20) if n == 24 else (.5, 18) if n == 48 else (.25, 16) if n == 72 else (0, 18 if n < 240 else 16)
     x = lambda i: L + i * stap
-    boven, hoog = 70, 118
-    onder_regen, h_regen, h_zon = boven + hoog + 118, 64, 40
-    onder_zon = onder_regen + 34 + h_zon
-    w = 50 if lang else 74
-    einde = onder_zon + w + 34
+    # Compact: zon als strook onder de neerslag, wind op een regel.
+    boven, hoog = 56, 86
+    onder_regen, h_regen, h_zon = 224, 40, 11
+    onder_zon = onder_regen + 4 + h_zon
     # Nacht iets donkerder, in halve uren zodat de overgang klopt.
     for i in range(2 * n):
         t = rij[0][0] + timedelta(minutes=30 * i + 15)
@@ -116,7 +115,7 @@ def teken(rij, beste=(), symbolen=()):
     lo, hi = min(temps), max(temps)
     span = max(hi - lo, 4)
     mid = (hi + lo) / 2
-    y = lambda v: boven + hoog / 2 - (v - mid) / span * (hoog - 34)
+    y = lambda v: boven + hoog / 2 - (v - mid) / span * (hoog - 36)
     punten = [(x(i), y(v)) for i, v in enumerate(temps)]
     lijn = vloeiend([a for a, _ in punten], [b for _, b in punten])
     if lo < 0 < hi:
@@ -139,7 +138,7 @@ def teken(rij, beste=(), symbolen=()):
     kop = lambda yy, t: d.tekst(L + 4, yy, t, 16, INKT, 700, 'start', ' stroke="#ffffff" stroke-width="3" stroke-linejoin="round" paint-order="stroke"')
     kop(50, 'Temperatuur')
     kansen = [rij[i + 1][1][K] if finite(rij[i + 1][1][K]) else 0 for i in range(n)]
-    kop(onder_regen - h_regen - 26, 'Kans op neerslag')
+    kop(onder_regen - h_regen - 20, 'Kans op neerslag')
     d.uit.append(f'<line x1="{L}" x2="{B - R}" y1="{onder_regen}" y2="{onder_regen}" stroke="#b9c4cd"/>')
     for i, k in enumerate(kansen):
         if k < 3:
@@ -154,42 +153,37 @@ def teken(rij, beste=(), symbolen=()):
             breed_ = [i for i in range(top, b) if kansen[i] >= k - 1 and all(kansen[q] >= k - 1 for q in range(top, i + 1))]
             m = min(max(x(top) + len(breed_) * stap / 2, x(a) + 22), x(b) - 22) if lang else (x(a) + x(b)) / 2
             d.halo(m, onder_regen - h_regen * k / 100 - 6, f'{5 * heel(k / 5)}%', 16 if n < 72 else 14, '#1b5f8f')
-    # Zon als deel van het uur
+    # Zon als strook: hoe voller het geel, hoe meer zon in dat uur.
     zon = [rij[i + 1][1][Z] if finite(rij[i + 1][1][Z]) else 0 for i in range(n)]
-    kop(onder_zon - h_zon - 6, 'Zon')
-    d.uit.append(f'<line x1="{L}" x2="{B - R}" y1="{onder_zon}" y2="{onder_zon}" stroke="#b9c4cd"/>')
+    d.rect(L, onder_zon - h_zon, B - L - R, h_zon, '#dfe4ea', 0)
     for i, z in enumerate(zon):
-        if z >= .03:
-            d.rect(x(i) + spleet, onder_zon - h_zon * min(1, z), stap - 2 * spleet, h_zon * min(1, z), GEEL, 2)
-    # Wind per drie uur in Beaufort
-    winden = [u[W] for _, u in rij]
+        if z >= .05:
+            d.uit.append(f'<rect x="{x(i):.1f}" y="{onder_zon - h_zon}" width="{stap + .2:.1f}" height="{h_zon}" fill="{GEEL}" fill-opacity="{.25 + .75 * min(1, z):.2f}"/>')
+    # Hoogste wind per dag in Beaufort
+    winden, by = [u[W] for _, u in rij], onder_zon + 24
     if all(finite(v) for v in winden):
-        d.tekst(L + 4, onder_zon + w - 24, 'Hoogste wind per dag in Beaufort' if lang else 'Wind in Beaufort', 16, INKT, 700)
-        for a, b, _ in delen if lang else []:
+        for a, b, _ in delen:
             if b - a >= 14:
-                d.tekst((x(a) + x(b)) / 2, onder_zon + w, bft(max(winden[a:b])), 18, INKT, 700, 'middle')
-        for i in drie:
-            if i < n and not lang:
-                d.tekst(max(x(i), L + 6), onder_zon + w, bft(winden[i]), 18, INKT, 700, 'middle')
+                d.tekst((x(a) + x(b)) / 2, by, f'wind {bft(max(winden[a:b]))}', 16, INKT, 700, 'middle')
+        by += 27
     stoot = max((u[G] for _, u in rij[1:] if finite(u[G])), default=0)
+    if beste:
+        d.tekst(L + 4, by, 'Beste moment buiten', 16, INKT, 700)
     if stoot >= 50:
-        d.tekst(L + 4, onder_zon + w + 26, f'Windstoten tot ongeveer {5 * heel(stoot / 5)} km/u', 16, ZACHT)
-        w += 26
-    einde = onder_zon + w + 14
+        d.tekst(B - R - 4 if beste else L + 4, by, f'windstoten tot {5 * heel(stoot / 5)} km/u', 15, ZACHT, 400, 'end' if beste else 'start')
+    einde = by + 10
     # Beste moment om naar buiten te gaan, in het vak van de dag zelf.
-    if lang and beste:
-        by = onder_zon + w + 40
-        d.tekst(L + 4, by - 8, 'Beste moment buiten', 16, INKT, 700)
+    if beste:
         for (a, b, _), moment in zip(delen, beste):
             m = (x(a) + x(b)) / 2
             if not moment:
-                d.tekst(m, by + 25, 'geen' if moment is None else '–', 16, ZACHT, 400, 'middle')
+                d.tekst(m, by + 26, 'geen' if moment is None else '–', 16, ZACHT, 400, 'middle')
                 continue
             van, tot, soort = moment
             droog = soort == 'droog'
-            d.uit.append(f'<rect x="{x(a) + 5:.1f}" y="{by + 4}" width="{x(b) - x(a) - 10:.1f}" height="30" rx="8" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
-            d.tekst(m, by + 25, f'{van}–{tot} u', 17, '#ffffff' if droog else GROEN, 700, 'middle')
-        einde = by + 50
+            d.uit.append(f'<rect x="{x(a) + 5:.1f}" y="{by + 7}" width="{x(b) - x(a) - 10:.1f}" height="27" rx="8" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
+            d.tekst(m, by + 26, f'{van}–{tot} u', 16, '#ffffff' if droog else GROEN, 700, 'middle')
+        einde = by + 38
     zak = 46 if symbolen else 0
     return (f'<svg width="{B}" height="{einde + zak}" viewBox="0 0 {B} {einde + zak}"><defs>{VERLOPEN}</defs>{"".join(dagkop)}{"".join(plaatjes)}'
             f'<g transform="translate(0 {zak})">{"".join(d.uit)}</g></svg>')
@@ -220,7 +214,7 @@ def dagsymbolen(manifest, rij):
 
 def pagina(rij, beste=(), symbolen=()):
     return (f'<!doctype html><html lang="nl"><meta charset="utf-8"><style>*{{box-sizing:border-box}}body{{margin:0;background:#eee9e1;font-family:"Liberation Sans",Arial,Helvetica,sans-serif;color:{INKT}}}'
-            '#p{width:512px;padding:16px;background:#ffffff}svg{display:block;font-family:inherit}</style>'
+            '#p{width:512px;padding:14px 16px 10px;background:#ffffff}svg{display:block;font-family:inherit}</style>'
             f'<div id="p">{teken(rij, beste, symbolen)}</div></html>')
 
 

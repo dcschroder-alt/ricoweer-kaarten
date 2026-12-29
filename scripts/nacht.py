@@ -265,7 +265,7 @@ def vannacht(manifest):
         code, u = n.code(begin, b + timedelta(hours=tot), donker), n.uur(b + timedelta(hours=om))
         if not code or not u:
             return None
-        delen.append({'naam': naam, 'om': f'{om % 24} uur', 'code': code, 'donker': donker, 't': u['t']})
+        delen.append({'naam': naam, 'om': f'{om % 24} uur', 'code': code, 'donker': donker, 't': u['t'], 'maan': maanplek(b + timedelta(hours=om))[0] > 0})
     begin = max(b + timedelta(hours=18), nu.replace(minute=0, second=0, microsecond=0))
     uren = [(begin + timedelta(hours=i), n.uur(begin + timedelta(hours=i))) for i in range(int((b + timedelta(hours=34) - begin).total_seconds() // 3600))]
     if len(uren) < 2 or not all(u for _, u in uren) or not delen:

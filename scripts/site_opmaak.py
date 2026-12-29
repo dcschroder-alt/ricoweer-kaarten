@@ -44,11 +44,11 @@ def weersymbool(r, manifest, extra):
     return f'<span style="font-size:26px;line-height:1.5">{EMOJI[code]}</span><br>'
 
 
-def nachtplaatje(manifest, code, d, maat, marge='2px auto'):
+def nachtplaatje(manifest, code, d, maat, marge='2px auto', maan=True):
     """Symbool voor de nacht na dag d, met de maan van die nacht."""
     from nacht import nachtnaam
     s = manifest.get('symbolen') or {}
-    bestand = s.get(f'nacht-{code}@{d.isoformat()}') or s.get(code)
+    bestand = (None if maan else s.get(f'nacht-{code}@ster')) or s.get(f'nacht-{code}@{d.isoformat()}') or s.get(code)
     return f'<img src="{BASE}{bestand}" alt="{nachtnaam(code)}" width="{maat}" height="{maat}" style="width:{maat}px;height:{maat}px;margin:{marge}"/>' if bestand else ''
 
 
@@ -182,7 +182,7 @@ def vannacht(manifest):
     delen = []
     for x in v['delen']:
         code = x['code']
-        plaatje = nachtplaatje(manifest, code, v['dag'], 48, '4px auto') if x['donker'] else nachtplaatje({'symbolen': {code: (manifest.get('symbolen') or {}).get(code)}}, code, v['dag'], 48, '4px auto')
+        plaatje = nachtplaatje(manifest, code, v['dag'], 48, '4px auto', x['maan']) if x['donker'] else nachtplaatje({'symbolen': {code: (manifest.get('symbolen') or {}).get(code)}}, code, v['dag'], 48, '4px auto')
         delen.append(cel(f'<strong>{x["naam"]}</strong><br><span style="font-size:12px;color:{ZACHT}">rond {x["om"]}</span><br>{plaatje}<br><strong style="font-size:22px;color:{ROOD if x["t"] >= 0 else BLAUW}">{heel(x["t"])}°</strong>', 100 // len(v['delen']), 15))
     zin = ' '.join([v['koel'], *v['zinnen']])
     return (f'<h2>Vannacht</h2>{tabel([delen])}<p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid #2d4a7c;border-radius:8px;padding:10px 12px;line-height:1.55;color:{INKT}">'
@@ -201,7 +201,7 @@ def sneeuwblok(manifest):
 
 def zonneboog(manifest):
     alt = (manifest.get('zonneboog') or {}).get('alt')
-    return beeld('zonneboog.png', alt) if alt and manifest.get('assets', {}).get('zonneboog') == 'zonneboog.png' else ''
+    return beeld('zonneboog.png', alt, ' style="display:block;width:100%;max-width:420px;margin:0 auto"') if alt and manifest.get('assets', {}).get('zonneboog') == 'zonneboog.png' else ''
 
 
 def sterren(manifest):
@@ -231,8 +231,8 @@ def uurgrafiek(manifest):
     begin = datetime.fromisoformat(x['van']).date()
     momenten = [f'{label(date.fromordinal(begin.toordinal() + i))} tussen {b[0]} en {b[1]} uur' for i, b in enumerate(x['beste']) if b]
     alt = 'Temperatuur, kans op neerslag, zon en wind per uur voor de komende vijf dagen.' + (' Beste moment buiten: ' + ', '.join(momenten) + '.' if momenten else '')
-    return ('<h2>Vijf dagen in beeld</h2>' + beeld('dag120.png', alt)
-            + klein('Donkere vlakken: avond en nacht. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer. De temperatuurlijn is blauw bij kou, groen bij zacht weer en geel tot rood bij warmte.'))
+    return ('<h2>Vijf dagen in beeld</h2>' + beeld('dag120.png', alt, ' style="display:block;width:100%;max-width:560px;margin:0 auto"')
+            + klein('Donkere vlakken: avond en nacht. Gele strook: zon. Wind in Beaufort. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer. De temperatuurlijn is blauw bij kou, groen bij zacht weer en geel tot rood bij warmte.'))
 
 
 def overzicht(manifest, soort):

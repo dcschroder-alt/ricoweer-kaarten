@@ -38,6 +38,11 @@ def maan(k=.2, wassend=True):
     return schijf + licht + vlek + STER
 
 
+def sterren():
+    """Heldere lucht terwijl de maan niet op is."""
+    return ''.join(f'<g transform="translate({x} {y}) scale({s}) translate(-54 -11)">{STER}</g>' for x, y, s in ((22, 24, 2.1), (42, 38, 1.5), (18, 46, 1.1))) + STER
+
+
 STER = '<path d="m54 5 1.6 4.4L60 11l-4.4 1.6L54 17l-1.6-4.4L48 11l4.4-1.6Z" fill="#ffd966" stroke="#d9a63a" stroke-width=".8" stroke-linejoin="round"/>'
 VORM = 'M16.5 47a11.6 11.6 0 0 1-2-23 17 17 0 0 1 32.6-3.6A13.5 13.5 0 0 1 48.5 47Z'
 
@@ -110,6 +115,10 @@ def nachtset(k=.2, wassend=True):
     return {'zon': maan(k, wassend), **_lucht(maan(k, wassend))}
 
 
+def sterrenset():
+    return {'zon': sterren(), **_lucht(sterren())}
+
+
 SVG_NACHT = nachtset()
 NAAM = {'zon': 'Zonnig', 'licht': 'Vrij zonnig', 'half': 'Zon en wolken', 'veel': 'Veel bewolking', 'bewolkt': 'Bewolkt', 'buitje': 'Een enkele bui', 'buien': 'Buien en zon', 'lichteregen': 'Lichte regen',
         'regen': 'Regen', 'hevig': 'Veel regen', 'nattesneeuw': 'Natte sneeuw', 'sneeuwbui': 'Sneeuwbuien', 'sneeuw': 'Sneeuw', 'ijzel': 'IJzel',
@@ -145,6 +154,11 @@ async def maak_symbolen(uit, executable_path=None, maat=144, nachten=()):
                 await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, maat=maat).replace("<svg", "<svg style=display:block", 1)}</body>')
                 await q.screenshot(path=str(uit / f'symbool-{code}.png'), omit_background=True)
                 klaar[code] = f'symbool-{code}.png'
+            for code, inhoud in sterrenset().items() if nachten else ():
+                naam = f'symbool-nacht-{code}-ster-v2.png'
+                await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, maat=maat, inhoud=inhoud).replace("<svg", "<svg style=display:block", 1)}</body>')
+                await q.screenshot(path=str(uit / naam), omit_background=True)
+                klaar[f'nacht-{code}@ster'] = naam
             for d in nachten:
                 k, wassend = maanfase(middernacht(d))
                 # De maanvorm staat in de naam, zodat een oude versie in de browser nooit blijft hangen.
