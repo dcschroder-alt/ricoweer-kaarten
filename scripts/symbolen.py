@@ -20,8 +20,25 @@ _STRAAL = ''.join(f'<path d="M29.6 12.2 32 2.6l2.4 9.6a2.4 2.4 0 0 1-4.8 0Z" tra
 ZON = (f'<g fill="url(#rwsStraal)" stroke="#ff9d14" stroke-width="1" stroke-linejoin="round">{_STRAAL}</g>'
        '<circle cx="32" cy="32" r="14.6" fill="url(#rwsZon)" stroke="#f79a12" stroke-width="1.4"/>'
        '<path d="M22.8 29.2a9.8 9.8 0 0 1 6.9-6.6" stroke="#fffbe2" stroke-width="2.6" stroke-linecap="round" opacity=".9"/>')
-MAAN = ('<path d="M37 8A25 25 0 1 0 57 41 21 21 0 0 1 37 8Z" fill="url(#rwsMaan)" stroke="#d9a63a" stroke-width="1.5" stroke-linejoin="round"/>'
-        '<path d="m50 9 1.6 4.4L56 15l-4.4 1.6L50 21l-1.6-4.4L44 15l4.4-1.6Z" fill="#ffd966" stroke="#d9a63a" stroke-width=".8" stroke-linejoin="round"/>')
+
+
+def maanvorm(k, wassend, cx, cy, r):
+    """Verlicht deel van de maan als pad; k is het verlichte deel (0-1). Wassend is rechts verlicht."""
+    k = min(1, max(.05, k))
+    rx, kant = r * abs(1 - 2 * k), 0 if k < .5 else 1
+    a, b = (1, kant) if wassend else (0, 1 - kant)
+    return f'M{cx} {cy - r}A{r} {r} 0 0 {a} {cx} {cy + r}A{rx:.2f} {r} 0 0 {b} {cx} {cy - r}Z'
+
+
+def maan(k=.2, wassend=True):
+    """De maan zoals hij er die nacht uitziet, met de donkere kant zacht erachter."""
+    schijf = '<circle cx="30" cy="34" r="22.5" fill="#8fa1b8" fill-opacity=".3" stroke="#8a9bb0" stroke-width="1.1"/>'
+    vlek = '<g fill="#d9a63a" fill-opacity=".3"><circle cx="24" cy="27" r="4.2"/><circle cx="36" cy="38" r="5"/><circle cx="25" cy="44" r="2.6"/></g>' if k > .85 else ''
+    licht = f'<path d="{maanvorm(k, wassend, 30, 34, 22.5)}" fill="url(#rwsMaan)" stroke="#d9a63a" stroke-width="1.4" stroke-linejoin="round"/>' if k >= .03 else ''
+    return schijf + licht + vlek + STER
+
+
+STER = '<path d="m54 5 1.6 4.4L60 11l-4.4 1.6L54 17l-1.6-4.4L48 11l4.4-1.6Z" fill="#ffd966" stroke="#d9a63a" stroke-width=".8" stroke-linejoin="round"/>'
 VORM = 'M16.5 47a11.6 11.6 0 0 1-2-23 17 17 0 0 1 32.6-3.6A13.5 13.5 0 0 1 48.5 47Z'
 
 
@@ -80,7 +97,13 @@ BASIS = {
     'mist': _zet(WIT, 5, -5, .86) + '<g fill="url(#rwsMist)"><rect x="5" y="39" width="42" height="4.6" rx="2.3"/><rect x="15" y="47" width="44" height="4.6" rx="2.3"/><rect x="8" y="55" width="36" height="4.6" rx="2.3"/></g>',
 }
 SVG = {'zon': ZON, **_lucht(ZON), **BASIS}
-SVG_NACHT = {'zon': MAAN, **_lucht(MAAN)}
+
+
+def nachtset(k=.2, wassend=True):
+    return {'zon': maan(k, wassend), **_lucht(maan(k, wassend))}
+
+
+SVG_NACHT = nachtset()
 NAAM = {'zon': 'Zonnig', 'licht': 'Vrij zonnig', 'half': 'Zon en wolken', 'veel': 'Veel bewolking', 'bewolkt': 'Bewolkt', 'buitje': 'Een enkele bui', 'buien': 'Buien en zon', 'lichteregen': 'Lichte regen',
         'regen': 'Regen', 'hevig': 'Veel regen', 'nattesneeuw': 'Natte sneeuw', 'sneeuwbui': 'Sneeuwbuien', 'sneeuw': 'Sneeuw', 'ijzel': 'IJzel',
         'onweer': 'Onweer', 'mist': 'Mist'}
@@ -88,13 +111,23 @@ EMOJI = {'zon': '☀️', 'licht': '🌤️', 'half': '⛅', 'veel': '🌥️', 
          'sneeuwbui': '🌨️', 'sneeuw': '🌨️', 'ijzel': '🌧️', 'onweer': '⛈️', 'mist': '🌫️'}
 
 
-def svg(code, nacht=False, maat=64):
-    inhoud = (SVG_NACHT.get(code) if nacht else None) or SVG[code]
+def nachtsvg(code, d):
+    """Inhoud van het symbool voor de nacht na dag d, met de maan van die nacht."""
+    from nacht import maanfase, middernacht
+    return nachtset(*maanfase(middernacht(d))).get(code) or SVG[code]
+
+
+def svg(code, nacht=False, maat=64, inhoud=None):
+    inhoud = inhoud or (SVG_NACHT.get(code) if nacht else None) or SVG[code]
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="{maat}" height="{maat}" fill="none"><defs>{VERLOPEN}</defs>{inhoud}</svg>'
 
 
-async def maak_symbolen(uit, executable_path=None, maat=144):
-    """Tekent elk symbool als doorzichtige PNG. Geeft {code: bestandsnaam}."""
+async def maak_symbolen(uit, executable_path=None, maat=144, nachten=()):
+    """Tekent elk symbool als doorzichtige PNG. Geeft {code: bestandsnaam}.
+
+    Bij elke dag in nachten hoort ook een set met de maan van die nacht: 'nacht-half@2026-12-31'.
+    """
+    from nacht import maanfase, middernacht
     from playwright.async_api import async_playwright
     klaar = {}
     async with async_playwright() as p:
@@ -105,10 +138,16 @@ async def maak_symbolen(uit, executable_path=None, maat=144):
                 await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, maat=maat).replace("<svg", "<svg style=display:block", 1)}</body>')
                 await q.screenshot(path=str(uit / f'symbool-{code}.png'), omit_background=True)
                 klaar[code] = f'symbool-{code}.png'
-            for code in SVG_NACHT:
-                await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, True, maat).replace("<svg", "<svg style=display:block", 1)}</body>')
-                await q.screenshot(path=str(uit / f'symbool-nacht-{code}.png'), omit_background=True)
-                klaar[f'nacht-{code}'] = f'symbool-nacht-{code}.png'
+            for d in nachten:
+                k, wassend = maanfase(middernacht(d))
+                # De maanvorm staat in de naam, zodat een oude versie in de browser nooit blijft hangen.
+                vorm = f'{"w" if wassend else "a"}{round(100 * k)}'
+                for code, inhoud in nachtset(k, wassend).items():
+                    naam = f'symbool-nacht-{code}-{vorm}.png'
+                    if not (uit / naam).exists():
+                        await q.set_content(f'<body style="margin:0;background:transparent">{svg(code, maat=maat, inhoud=inhoud).replace("<svg", "<svg style=display:block", 1)}</body>')
+                        await q.screenshot(path=str(uit / naam), omit_background=True)
+                    klaar[f'nacht-{code}@{d.isoformat()}'] = naam
         finally:
             await b.close()
     return klaar

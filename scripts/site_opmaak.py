@@ -4,7 +4,7 @@ WordPress.com Free staat geen eigen stylesheet toe; daarom alleen eenvoudige
 HTML-tabellen, uitklapblokken en inline stijlen die WordPress doorlaat.
 """
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import escape, unescape
 
 from cijfers import gelijk, heel, neerslag, symboolcode, weerbericht
@@ -44,12 +44,32 @@ def weersymbool(r, manifest, extra):
     return f'<span style="font-size:26px;line-height:1.5">{EMOJI[code]}</span><br>'
 
 
+def nachtplaatje(manifest, code, d, maat, marge='2px auto'):
+    """Symbool voor de nacht na dag d, met de maan van die nacht."""
+    from nacht import nachtnaam
+    s = manifest.get('symbolen') or {}
+    bestand = s.get(f'nacht-{code}@{d.isoformat()}') or s.get(code)
+    return f'<img src="{BASE}{bestand}" alt="{nachtnaam(code)}" width="{maat}" height="{maat}" style="width:{maat}px;height:{maat}px;margin:{marge}"/>' if bestand else ''
+
+
+def nachtregel(manifest, n, d):
+    from nacht import nachtcode
+    code = nachtcode(n, d) if n else None
+    plaatje = nachtplaatje(manifest, code, d, 28) if code else ''
+    return f'<br><span style="font-size:11px;color:{ZACHT}">nacht</span><br>{plaatje}' if plaatje else ''
+
+
 def dagstrook(manifest, data=None):
     rijen = valid(manifest.get('days', []))[:5]
     if not rijen:
         return ''
     ens, eerste, cellen = ensemble_by_date(manifest), rijen[0]['d'], []
     extra = {x['date']: x for x in ((data or {}).get('localDetails') or {}).get('dagen') or [] if isinstance(x, dict) and x.get('date')}
+    try:
+        from nacht import Nacht
+        nachten = Nacht(manifest)
+    except Exception:
+        nachten = None
     for r in rijen:
         d, h = r['d'], holiday(r['d'])
         nat = neerslag(r, (d - eerste).days, quantiles(ens.get(d), 'rain'))
@@ -58,9 +78,9 @@ def dagstrook(manifest, data=None):
             f'<strong>{KORT[d.weekday()]} {d.day}</strong>{onder}<br>{weersymbool(r, manifest, extra)}'
             f'<strong style="font-size:22px;color:{ROOD}">{heel(r["max"])}°</strong><br>'
             f'<strong style="font-size:16px;color:{BLAUW}">{heel(r["min"])}°</strong><br>'
-            f'<span style="font-size:12px">{escape(nat)}</span>', 20))
+            f'<span style="font-size:12px">{escape(nat)}</span>{nachtregel(manifest, nachten, d)}', 20))
     uit = tabel([cellen[i:i + 5] + ['<td style="border:0"></td>'] * (5 - len(cellen[i:i + 5])) for i in range(0, len(cellen), 5)])
-    return uit + klein('Rood is het maximum, blauw het minimum.')
+    return uit + klein('Rood is het maximum, blauw het minimum.' + (' Onderaan staat de nacht na die dag, met de maan zoals hij er dan uitziet.' if '>nacht<' in uit else ''))
 
 
 DAGWOORD = r'(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)'
@@ -142,9 +162,51 @@ def weerbeeld(manifest):
 def nachtsymbool(manifest, t, kans, uur):
     """Klein symbool bij een tijdstip op oudejaarsavond."""
     sneeuw = (manifest.get('nieuwjaar') or {}).get('sneeuw') or 0
-    code = 'nacht-half' if kans < 35 else 'nattesneeuw' if sneeuw >= 35 and t < 4 and not uur.startswith(('18', '20')) else 'nacht-buitje' if kans < 60 else 'regen'
-    bestand = (manifest.get('symbolen') or {}).get(code)
-    return f'<img src="{BASE}{bestand}" alt="" width="34" height="34" style="width:34px;height:34px;margin:2px auto"/><br>' if bestand else ''
+    from nacht import Nacht
+    jaar = int(manifest['publishedAt'][:4])
+    dag = date(jaar, 12, 31)
+    code = 'half' if kans < 35 else 'nattesneeuw' if sneeuw >= 35 and t < 4 and not uur.startswith(('18', '20')) else 'buitje' if kans < 60 else 'regen'
+    if code == 'half':
+        u = Nacht(manifest).uur(datetime(jaar, 12, 31) + timedelta(hours=int(uur.split()[0]) + (24 if int(uur.split()[0]) < 12 else 0)))
+        if u and u['wolk'] is not None:
+            code = 'zon' if u['wolk'] < 20 else 'licht' if u['wolk'] < 40 else 'half' if u['wolk'] < 65 else 'veel' if u['wolk'] < 85 else 'bewolkt'
+    plaatje = nachtplaatje(manifest, code, dag, 34)
+    return plaatje + '<br>' if plaatje else ''
+
+
+def vannacht(manifest):
+    from nacht import maanzin, vannacht as nachtcijfers
+    v = nachtcijfers(manifest)
+    if not v:
+        return ''
+    delen = []
+    for x in v['delen']:
+        code = x['code']
+        plaatje = nachtplaatje(manifest, code, v['dag'], 48, '4px auto') if x['donker'] else nachtplaatje({'symbolen': {code: (manifest.get('symbolen') or {}).get(code)}}, code, v['dag'], 48, '4px auto')
+        delen.append(cel(f'<strong>{x["naam"]}</strong><br><span style="font-size:12px;color:{ZACHT}">rond {x["om"]}</span><br>{plaatje}<br><strong style="font-size:22px;color:{ROOD if x["t"] >= 0 else BLAUW}">{heel(x["t"])}°</strong>', 100 // len(v['delen']), 15))
+    zin = ' '.join([v['koel'], *v['zinnen']])
+    return (f'<h2>Vannacht</h2>{tabel([delen])}<p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid #2d4a7c;border-radius:8px;padding:10px 12px;line-height:1.55;color:{INKT}">'
+            f'🌡️ {zin}' + (f'<br>{escape(v["regel"])}' if v['regel'] else '') + f'<br>🌙 {escape(maanzin(v["dag"]))}</p>')
+
+
+def sterren(manifest):
+    from nacht import fasenaam, sterren as nachten, sterrenkop, zwermzin
+    if not manifest.get('nachturen'):
+        return ''
+    rij = nachten(manifest)
+    if len(rij) < 3:
+        return ''
+    kleur, cellen = {'goed': '#2f7d3f', 'redelijk': '#8a5a00', 'slecht': ZACHT}, []
+    for r in rij:
+        d = r['dag']
+        bestand = (manifest.get('symbolen') or {}).get(f'nacht-zon@{d.isoformat()}')
+        maan_ = f'<img src="{BASE}{bestand}" alt="{fasenaam(r["k"], r["wassend"])}" width="38" height="38" style="width:38px;height:38px;margin:4px auto"/><br>' if bestand else ''
+        cellen.append(cel(f'<strong>{KORT[d.weekday()]} {d.day}</strong><br>{maan_}<strong style="font-size:13px;color:{kleur[r["soort"]]}">{ {"goed": "goed", "redelijk": "redelijk", "slecht": "wolken"}[r["soort"]]}</strong><br>'
+                          f'<span style="font-size:12px">{str(r["van"] % 24) + "–" + str(r["tot"] % 24) + " u" if "van" in r else "–"}</span>', 100 // len(rij)))
+    zwerm = zwermzin(datetime.fromisoformat(manifest['publishedAt']).replace(tzinfo=None), rij)
+    licht = any(r.get('maanlicht') for r in rij)
+    return uitklap('Sterren kijken: ' + sterrenkop(rij), tabel([cellen]) + (f'<p>{escape(zwerm)}</p>' if zwerm else '')
+                   + klein('De dag is de avond waarop de nacht begint. Het plaatje laat zien hoe de maan er dan uitziet.' + (' Bij veel maanlicht zie je minder sterren.' if licht else '')))
 
 
 def uurgrafiek(manifest):
@@ -312,6 +374,8 @@ def pagina(data, manifest):
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest, data),
         veilig('Uurgrafiek', uurgrafiek, manifest),
+        veilig('Vannacht', vannacht, manifest),
+        veilig('Sterren kijken', sterren, manifest),
         '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag120') else '',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),

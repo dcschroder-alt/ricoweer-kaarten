@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cijfers import daglengte, finite, gelijk, heel, symboolcode, valid
 from pluimen import B, INKT, KORT, LIJN, ZACHT, Doek
-from symbolen import SVG, SVG_NACHT, VERLOPEN
+from symbolen import SVG, VERLOPEN, nachtsvg
 from uren import G, K, T, W, Z, _zomer, beste_moment, geschaald
 from weer_detail import bft
 
@@ -98,7 +98,7 @@ def teken(rij, beste=(), symbolen=()):
     if symbolen:
         for uur, code, nacht in symbolen:
             m = 27 if nacht else 42
-            plaatjes.append(f'<svg x="{x(uur) - m / 2:.1f}" y="{30 + (42 - m) / 2:.1f}" width="{m}" height="{m}" viewBox="0 0 64 64" fill="none">{(SVG_NACHT.get(code) if nacht else None) or SVG[code]}</svg>')
+            plaatjes.append(f'<svg x="{x(uur) - m / 2:.1f}" y="{30 + (42 - m) / 2:.1f}" width="{m}" height="{m}" viewBox="0 0 64 64" fill="none">{nachtsvg(code, (rij[0][0] + timedelta(hours=uur - 24)).date()) if nacht else SVG[code]}</svg>')
     dagkop = d.uit[kopvan:]
     del d.uit[kopvan:]
     # Temperatuur
@@ -187,7 +187,9 @@ def teken(rij, beste=(), symbolen=()):
 
 def dagsymbolen(manifest, rij):
     """[(uur, code, nacht)] uit dezelfde uren als de grafiek; leeg als er iets ontbreekt."""
+    from nacht import Nacht, nachtcode
     from weerbeeld import blokcode
+    n = Nacht(manifest)
     m = gelijk(manifest)
     uren, start, dagen = geschaald(m), rij[0][0], {r['d']: r for r in valid(m.get('days', []))}
     natte = ('buitje', 'buien', 'lichteregen', 'regen', 'hevig', 'nattesneeuw', 'sneeuwbui', 'sneeuw')
@@ -202,7 +204,7 @@ def dagsymbolen(manifest, rij):
             code = heel_ if heel_ in natte else code
         uit.append((24 * i + 12, code, False))
         if i:
-            uit.append((24 * i, blokcode(uren, d - timedelta(hours=4), d + timedelta(hours=6), kans(d), True), True))
+            uit.append((24 * i, nachtcode(n, d.date() - timedelta(days=1)), True))
     return uit if all(c for _, c, _ in uit) else []
 
 

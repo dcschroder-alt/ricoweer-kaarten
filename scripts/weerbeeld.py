@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from cijfers import daglengte, finite, gelijk, heel, symboolcode, valid
-from symbolen import NAAM
+from symbolen import NAAM, maanvorm
 from uren import K, R, T, Z, _zomer, geschaald
 
 W, H, HOR = 900, 420, 292            # breedte, hoogte en horizon
@@ -60,7 +60,9 @@ def gegevens(manifest):
     op, onder = zonnetijden(nu.date())
     u = nu.hour + nu.minute / 60
     donker = not op - .5 <= u <= onder + .5
-    code = blokcode(uren, uur, uur + timedelta(hours=2), kans(nu.date()), donker)
+    from nacht import Nacht, maanfase, maanplek, nachtnaam
+    n = Nacht(manifest)
+    code = n.code(uur, uur + timedelta(hours=2)) if donker else blokcode(uren, uur, uur + timedelta(hours=2), kans(nu.date()))
     if code is None:
         return None
     if code in ('bewolkt', 'veel') and nu.date().isoformat() in (manifest.get('mistdagen') or []) and nu.hour < 11:
@@ -73,14 +75,14 @@ def gegevens(manifest):
         if not all(nacht):
             return None
         kop, temp = 'Vanavond en vannacht', min(x[T] for x in nacht)
-        tekst = blokcode(uren, uur, datetime.combine(nu.date(), datetime.min.time()) + timedelta(hours=30), kans(nu.date()), True)
+        tekst = n.code(uur, datetime.combine(nu.date(), datetime.min.time()) + timedelta(hours=30))
     else:
         kop, temp = 'Vandaag', vandaag['max']
         tekst = symboolcode(vandaag, nu.date(), kans(nu.date()))   # zelfde als in de dagstrook
     if tekst is None:
         return None
-    woord = {'half': 'Meest droog', 'buitje': 'Kans op een bui'}.get(tekst, NAAM[tekst]) if avond else NAAM[tekst]
-    return {'nu': nu, 'code': code, 'kop': kop, 'temp': heel(temp), 'weer': woord, 'op': op, 'onder': onder, 'u': u, 'donker': donker}
+    woord = ('Kans op een bui' if tekst == 'buitje' else nachtnaam(tekst)) if avond else NAAM[tekst]
+    return {'nu': nu, 'code': code, 'kop': kop, 'temp': heel(temp), 'weer': woord, 'op': op, 'onder': onder, 'u': u, 'donker': donker, 'maan': (*maanfase(nu), *maanplek(nu))}
 
 
 def _wolk(x, y, s, vul, onder, dek=1.0):
@@ -121,7 +123,11 @@ def teken(g, seizoen=None):
             zx, zy = 470 + 380 * f, 268 - 200 * (1 - (2 * f - 1) ** 2) * (.62 if seizoen == 'winter' else 1)
             uit.append(f'<circle cx="{zx:.0f}" cy="{zy:.0f}" r="120" fill="url(#g)"/><circle cx="{zx:.0f}" cy="{zy:.0f}" r="33" fill="{_meng("#ffe27a", "#ff9a4d", schemer)}"/>')
         else:
-            uit.append('<circle cx="700" cy="92" r="92" fill="url(#g)" opacity=".35"/><path d="M706 56a38 38 0 1 0 31 53 32 32 0 0 1-31-53Z" fill="#ffeab0"/>')
+            # Zoals hij er nu echt bij staat: vorm, hoogte en richting (oost links, west rechts).
+            k, wassend, hoogte, richting = g.get('maan') or (.2, True, 40, 180)
+            if hoogte > 2 and k >= .02:
+                mx, my = 430 + 420 * max(0, min(1, (richting - 60) / 240)), max(56, 262 - 3.6 * hoogte)
+                uit.append(f'<circle cx="{mx:.0f}" cy="{my:.0f}" r="92" fill="url(#g)" opacity="{.1 + .3 * k:.2f}"/><circle cx="{mx:.0f}" cy="{my:.0f}" r="34" fill="#aebdd0" opacity=".13"/><path d="{maanvorm(k, wassend, round(mx), round(my), 34)}" fill="#ffeab0"/>')
     # Wolken
     vul, od = _meng('#33465c', '#ffffff', licht), _meng('#1f3044', '#c4d5e2', licht)
     if grauw >= .7:

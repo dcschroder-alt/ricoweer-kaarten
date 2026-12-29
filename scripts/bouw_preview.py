@@ -239,9 +239,16 @@ async def main():
     except Exception as exc:
         warn('Kansen voor de tekst niet beschikbaar',exc)
     try:
+        # Bewolking, dauwpunt en zicht per uur, voor de nacht. Zonder deze uren vallen alleen krabben en sterren weg.
+        from nacht import haal_uren
+        manifest['nachturen']=await asyncio.wait_for(asyncio.to_thread(haal_uren),timeout=75)
+        write_json(out/'weerbericht.json',manifest)
+    except Exception as exc:
+        warn('Nachturen niet beschikbaar',exc)
+    try:
         # Eigen weersymbolen; zonder deze bestanden gebruikt de pagina gewone tekens.
         from symbolen import maak_symbolen
-        manifest['symbolen']=await asyncio.wait_for(maak_symbolen(out),timeout=60)
+        manifest['symbolen']=await asyncio.wait_for(maak_symbolen(out,nachten=[datetime.now(TZ).date()+timedelta(days=i) for i in range(-1,7)]),timeout=90)
         write_json(out/'weerbericht.json',manifest)
     except Exception as exc:
         warn('Weersymbolen niet gemaakt',exc)
