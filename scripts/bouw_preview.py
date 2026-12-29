@@ -239,9 +239,16 @@ async def main():
     except Exception as exc:
         warn('Kansen voor de tekst niet beschikbaar',exc)
     try:
+        # Eigen weersymbolen; zonder deze bestanden gebruikt de pagina gewone tekens.
+        from symbolen import maak_symbolen
+        manifest['symbolen']=await asyncio.wait_for(maak_symbolen(out),timeout=60)
+        write_json(out/'weerbericht.json',manifest)
+    except Exception as exc:
+        warn('Weersymbolen niet gemaakt',exc)
+    try:
         # Zicht en windrichting voor oudejaarsnacht; doet buiten eind december niets.
         from wijzer import nieuwjaarsnacht
-        nacht=await asyncio.wait_for(asyncio.to_thread(nieuwjaarsnacht,datetime.now(TZ)),timeout=12)
+        nacht=await asyncio.wait_for(asyncio.to_thread(nieuwjaarsnacht,datetime.now(TZ)),timeout=80)
         if nacht:
             manifest['nieuwjaarsnacht']=nacht
             write_json(out/'weerbericht.json',manifest)

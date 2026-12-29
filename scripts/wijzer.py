@@ -3,6 +3,7 @@
 De wijzer toont per seizoen andere kansen, met erbij of ze groeien of afnemen.
 """
 import json
+import time
 import urllib.request
 from datetime import date, datetime, timedelta
 
@@ -129,8 +130,16 @@ def nieuwjaarsnacht(nu, haal=None):
            f'&timezone=Europe%2FAmsterdam&wind_speed_unit=kmh&start_date={nu.year}-12-31&end_date={nu.year + 1}-01-01')
     if haal is None:
         def haal(u):
-            with urllib.request.urlopen(u, timeout=8) as r:
-                return json.load(r)
+            # Vlak na de kaarten kan de limiet per minuut even bereikt zijn.
+            for poging in range(3):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Ricoweer/1.0'}), timeout=8) as r:
+                        return json.load(r)
+                except Exception as fout:
+                    print(f'Oudejaarsnacht poging {poging + 1}: {type(fout).__name__}: {fout}', flush=True)
+                    if poging == 2:
+                        raise
+                    time.sleep(22)
     h = haal(url)['hourly']
     i = h['time'].index(f'{nu.year + 1}-01-01T00:00')
     vak = lambda k: [v for v in (h.get(k) or [])[i - 1:i + 3] if finite(v)]

@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime
 from html import escape, unescape
 
-from cijfers import gelijk, heel, neerslag, symbool, weerbericht
+from cijfers import gelijk, heel, neerslag, symboolcode, weerbericht
 from weer_extra import ensemble_by_date, holiday, label, quantiles, rain_display, valid
 
 BASE = 'https://dcschroder-alt.github.io/ricoweer-kaarten/'
@@ -33,17 +33,29 @@ def cel(inhoud, breedte, tekst=13, vulling='8px 2px'):
             f'border:1px solid {RAND};border-radius:8px;color:{INKT};font-size:{tekst}px;line-height:1.35">{inhoud}</td>')
 
 
-def dagstrook(manifest):
+def weersymbool(r, manifest, extra):
+    """Eigen tekening als die is meegepubliceerd, anders een gewoon teken."""
+    from symbolen import EMOJI, NAAM
+    d, e = r['d'], extra.get(r['d'].isoformat(), {})
+    code = symboolcode(r, d, ((manifest.get('kansen') or {}).get('sneeuw') or {}).get(d.isoformat()), e.get('onweer'), e.get('mist') is True)
+    bestand = (manifest.get('symbolen') or {}).get(code)
+    if bestand:
+        return f'<img src="{BASE}{bestand}" alt="{NAAM[code]}" width="44" height="44" style="width:44px;height:44px;margin:6px auto"/>'
+    return f'<span style="font-size:26px;line-height:1.5">{EMOJI[code]}</span><br>'
+
+
+def dagstrook(manifest, data=None):
     rijen = valid(manifest.get('days', []))[:5]
     if not rijen:
         return ''
     ens, eerste, cellen = ensemble_by_date(manifest), rijen[0]['d'], []
+    extra = {x['date']: x for x in ((data or {}).get('localDetails') or {}).get('dagen') or [] if isinstance(x, dict) and x.get('date')}
     for r in rijen:
         d, h = r['d'], holiday(r['d'])
         nat = neerslag(r, (d - eerste).days, quantiles(ens.get(d), 'rain'))
         onder = f'<br><span style="font-size:11px;color:{ZACHT}">{escape(FEEST.get(h, h))}</span>' if h else '<br><span style="font-size:11px">&nbsp;</span>'
         cellen.append(cel(
-            f'<strong>{KORT[d.weekday()]} {d.day}</strong>{onder}<br><span style="font-size:26px;line-height:1.5">{symbool(r, d)}</span><br>'
+            f'<strong>{KORT[d.weekday()]} {d.day}</strong>{onder}<br>{weersymbool(r, manifest, extra)}'
             f'<strong style="font-size:22px;color:{ROOD}">{heel(r["max"])}°</strong><br>'
             f'<strong style="font-size:16px;color:{BLAUW}">{heel(r["min"])}°</strong><br>'
             f'<span style="font-size:12px">{escape(nat)}</span>', 20))
@@ -282,7 +294,7 @@ def pagina(data, manifest):
         veilig('Waarschuwing', waarschuwing, manifest, data),
         veilig('In het kort', kort, manifest, data),
         veilig('Nieuws', nieuws, manifest),
-        veilig('Dagstrook', dagstrook, manifest),
+        veilig('Dagstrook', dagstrook, manifest, data),
         veilig('Uurgrafiek', uurgrafiek, manifest),
         '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag120') else '',
         rest,
