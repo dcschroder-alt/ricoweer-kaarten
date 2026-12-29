@@ -14,7 +14,7 @@ from uren import K, R, T, W, geschaald
 LAT, LON = 52.1, 4.75
 MAAND = 'januari februari maart april mei juni juli augustus september oktober november december'.split()
 DAG = 'maandag dinsdag woensdag donderdag vrijdag zaterdag zondag'.split()
-VELDEN = ('temperature_2m', 'dew_point_2m', 'cloud_cover', 'visibility', 'relative_humidity_2m', 'wind_speed_10m', 'weather_code')
+VELDEN = ('temperature_2m', 'dew_point_2m', 'cloud_cover', 'visibility', 'relative_humidity_2m', 'wind_speed_10m', 'weather_code', 'wind_direction_10m')
 # Nacht met de meeste vallende sterren: (maand, dag van de avond, naam)
 ZWERMEN = ((1, 3, 'Boötiden'), (4, 22, 'Lyriden'), (5, 5, 'Eta-Aquariden'), (8, 12, 'Perseïden'),
            (10, 21, 'Orioniden'), (11, 17, 'Leoniden'), (12, 13, 'Geminiden'), (12, 22, 'Ursiden'))
@@ -120,7 +120,7 @@ def middernacht(d):
 # ---------- Uren ----------
 
 def haal_uren(haal=None):
-    """{tijd: [temp, dauwpunt, bewolking, zicht, vochtigheid, wind, weercode]} voor negen dagen."""
+    """{tijd: [temp, dauwpunt, bewolking, zicht, vochtigheid, wind, weercode, windrichting]} voor negen dagen."""
     url = (f'https://api.open-meteo.com/v1/forecast?latitude={LAT}&longitude={LON}&hourly={",".join(VELDEN)}'
            '&timezone=Europe%2FAmsterdam&wind_speed_unit=kmh&forecast_days=9&past_days=1')
     if haal is None:
@@ -139,6 +139,37 @@ def haal_uren(haal=None):
     if sum(1 for x in uit.values() if finite(x[0]) and finite(x[2])) < 48:
         raise ValueError('Nachturen onvolledig')
     return uit
+
+
+def dagwind(nachturen):
+    """{datum: (gemiddelde wind, richting)} overdag van 8 tot 20 uur; harde wind telt zwaarder voor de richting."""
+    dagen = {}
+    for t, u in (nachturen or {}).items():
+        if 8 <= int(t[11:13]) <= 20 and len(u) > 7 and finite(u[5]) and finite(u[7]):
+            dagen.setdefault(t[:10], []).append((u[5], math.radians(u[7])))
+    uit = {}
+    for d, w in dagen.items():
+        if len(w) < 10:
+            continue
+        x, y = sum(v * math.sin(r) for v, r in w), sum(v * math.cos(r) for v, r in w)
+        # Draait de wind de hele dag rond, dan is er geen duidelijke richting.
+        richting = math.degrees(math.atan2(x, y)) % 360 if math.hypot(x, y) > .25 * sum(v for v, _ in w) else None
+        uit[d] = (sum(v for v, _ in w) / len(w), richting)
+    return uit
+
+
+def vul_wind_aan(data, nachturen):
+    """Vult wind en richting aan die de app niet op tijd had. Geeft {datum: richting} voor de grafiek."""
+    eigen = dagwind(nachturen)
+    richting = {d: r for d, (_, r) in eigen.items() if finite(r)}
+    for x in ((data or {}).get('localDetails') or {}).get('dagen') or []:
+        if not isinstance(x, dict) or not x.get('date'):
+            continue
+        if x['date'] in eigen and not (finite(x.get('wind')) and finite(x.get('dir'))):
+            x['wind'], x['dir'] = eigen[x['date']]
+        if finite(x.get('dir')):
+            richting[x['date']] = x['dir']
+    return richting
 
 
 def bewaarde_uren(vorige, nu):

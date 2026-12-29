@@ -323,10 +323,18 @@ async def main():
         # Zonder deze uren vallen alleen krabben en sterren weg.
         warn('Nachturen niet beschikbaar',exc)
     try:
+        # Zelfde windrichting per dag in de grafiek en het geschreven bericht, ook als de app hem nog niet had.
+        from nacht import vul_wind_aan
+        manifest['windrichting']=vul_wind_aan(data,manifest.get('nachturen'))
+        if data:
+            write_json(out/'apptekst.json',data)
+        write_json(out/'weerbericht.json',manifest)
+        print('Windrichting:',{d:round(r) for d,r in sorted(manifest['windrichting'].items())},flush=True)
+    except Exception as exc:
+        warn('Windrichting niet bepaald',exc)
+    try:
         # Grafiek van de komende 72 uur; zonder uren verschijnt hij niet.
         from dagbeeld import maak_dagbeeld
-        # Zelfde windrichting per dag als in het geschreven bericht.
-        manifest['windrichting']={x['date']:x['dir'] for x in ((data or {}).get('localDetails') or {}).get('dagen') or [] if isinstance(x,dict) and x.get('date') and isinstance(x.get('dir'),(int,float))}
         nieuw=await asyncio.wait_for(maak_dagbeeld(out,manifest),timeout=40)
         write_json(out/'weerbericht.json',nieuw)
         manifest.update(nieuw)
