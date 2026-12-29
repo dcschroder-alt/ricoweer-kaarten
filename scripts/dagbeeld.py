@@ -1,4 +1,4 @@
-"""Grafiek van de komende vijf dagen voor de site, uit de uren die al berekend zijn.
+"""Grafiek van de komende zeven dagen voor de site, uit de uren die al berekend zijn.
 
 Temperatuur, kans op neerslag, zon en wind per uur (Randstad), geschaald naar
 dezelfde dagcijfers als de tekst en de dagstrook. Geen nieuwe weerdata.
@@ -12,7 +12,7 @@ from symbolen import SVG, VERLOPEN, nachtsvg
 from uren import G, K, T, W, Z, _zomer, beste_moment, geschaald
 from weer_detail import bft
 
-TERMIJNEN = (120,)             # vijf hele dagen, dezelfde als in de dagstrook
+TERMIJNEN = (168, 144, 120)    # zeven hele dagen, zoals het weerbericht; minder als er uren ontbreken
 L = R = 8                      # smalle marges: er zijn geen getallen langs de as
 ROOD, BLAUW, GEEL, NACHT, GROEN = '#c8102e', '#2f8fd0', '#f5b921', '#e6ebf3', '#3f8f4f'
 
@@ -64,9 +64,13 @@ def vloeiend(xs, ys, keer=4):
     return pad
 
 
-def teken(rij, beste=(), symbolen=()):
+STREEK = ('N', 'NO', 'O', 'ZO', 'Z', 'ZW', 'W', 'NW')
+
+
+def teken(rij, beste=(), symbolen=(), richting=None):
     n = len(rij) - 1
     d = Doek(list(range(n)))
+    zeven = n > 144                                # smallere kolommen: iets kleinere tekst en symbolen
     stap = (B - L - R) / n
     lang = n >= 120                                # per dag een hoogste en laagste getal
     om, blok = (24, 24) if lang else (3, 3) if n == 24 else (6, 6)       # afstand tussen de getallen in uren
@@ -106,7 +110,7 @@ def teken(rij, beste=(), symbolen=()):
     plaatjes = []
     if symbolen:
         for uur, code, nacht in symbolen:
-            m = 27 if nacht else 42
+            m = (21 if zeven else 27) if nacht else (36 if zeven else 42)
             plaatjes.append(f'<svg x="{x(uur) - m / 2:.1f}" y="{30 + (42 - m) / 2:.1f}" width="{m}" height="{m}" viewBox="0 0 64 64" fill="none">{nachtsvg(code, (rij[0][0] + timedelta(hours=uur - 24)).date()) if nacht else SVG[code]}</svg>')
     dagkop = d.uit[kopvan:]
     del d.uit[kopvan:]
@@ -162,9 +166,10 @@ def teken(rij, beste=(), symbolen=()):
     # Hoogste wind per dag in Beaufort
     winden, by = [u[W] for _, u in rij], onder_zon + 24
     if all(finite(v) for v in winden):
-        for a, b, _ in delen:
+        for a, b, t in delen:
             if b - a >= 14:
-                d.tekst((x(a) + x(b)) / 2, by, f'wind {bft(max(winden[a:b]))}', 16, INKT, 700, 'middle')
+                r = (richting or {}).get(t.date().isoformat())
+                d.tekst((x(a) + x(b)) / 2, by, f'{STREEK[round(r / 45) % 8] if finite(r) else "wind"} {bft(max(winden[a:b]))}', 16, INKT, 700, 'middle')
         by += 27
     stoot = max((u[G] for _, u in rij[1:] if finite(u[G])), default=0)
     if beste:
@@ -181,8 +186,8 @@ def teken(rij, beste=(), symbolen=()):
                 continue
             van, tot, soort = moment
             droog = soort == 'droog'
-            d.uit.append(f'<rect x="{x(a) + 5:.1f}" y="{by + 7}" width="{x(b) - x(a) - 10:.1f}" height="27" rx="8" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
-            d.tekst(m, by + 26, f'{van}–{tot} u', 16, '#ffffff' if droog else GROEN, 700, 'middle')
+            d.uit.append(f'<rect x="{x(a) + 4:.1f}" y="{by + 7}" width="{x(b) - x(a) - 8:.1f}" height="27" rx="8" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
+            d.tekst(m, by + 26, f'{van}–{tot}' + ('' if zeven else ' u'), 16, '#ffffff' if droog else GROEN, 700, 'middle')
         einde = by + 38
     zak = 46 if symbolen else 0
     return (f'<svg width="{B}" height="{einde + zak}" viewBox="0 0 {B} {einde + zak}"><defs>{VERLOPEN}</defs>{"".join(dagkop)}{"".join(plaatjes)}'
@@ -212,16 +217,16 @@ def dagsymbolen(manifest, rij):
     return uit if all(c for _, c, _ in uit) else []
 
 
-def pagina(rij, beste=(), symbolen=()):
+def pagina(rij, beste=(), symbolen=(), richting=None):
     return (f'<!doctype html><html lang="nl"><meta charset="utf-8"><style>*{{box-sizing:border-box}}body{{margin:0;background:#eee9e1;font-family:"Liberation Sans",Arial,Helvetica,sans-serif;color:{INKT}}}'
             '#p{width:512px;padding:14px 16px 10px;background:#ffffff}svg{display:block;font-family:inherit}</style>'
-            f'<div id="p">{teken(rij, beste, symbolen)}</div></html>')
+            f'<div id="p">{teken(rij, beste, symbolen, richting)}</div></html>')
 
 
 async def maak_dagbeeld(uit, manifest, executable_path=None):
     """Zonder volledige uren komt er geen grafiek."""
     from playwright.async_api import async_playwright
-    reeksen = {n: r for n in TERMIJNEN if (r := verzamel(manifest, n))}
+    reeksen = next(({n: r} for n in TERMIJNEN if (r := verzamel(manifest, n))), {})
     if not reeksen:
         raise ValueError('Uurgegevens onvolledig')
     beelden = {}
@@ -235,7 +240,7 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
                 except Exception as fout:
                     symbolen = []
                     print(f'::warning::Symbolen in de grafiek overgeslagen: {type(fout).__name__}: {fout}', flush=True)
-                await page.set_content(pagina(rij, beste, symbolen), wait_until='load', timeout=6000)
+                await page.set_content(pagina(rij, beste, symbolen, manifest.get('windrichting')), wait_until='load', timeout=6000)
                 beelden[n] = await page.locator('#p').screenshot(type='png', animations='disabled', timeout=8000)
                 if len(beelden[n]) < 15000:
                     raise ValueError(f'Grafiek {n} uur lijkt leeg')

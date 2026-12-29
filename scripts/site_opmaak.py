@@ -23,8 +23,8 @@ def klein(tekst):
     return f'<p style="font-size:14px;line-height:1.5;color:{ZACHT}">{tekst}</p>'
 
 
-def tabel(rijen):
-    return ('<figure class="wp-block-table"><table style="width:100%;border-collapse:separate;border-spacing:4px;border:0"><tbody>'
+def tabel(rijen, ruimte=4):
+    return (f'<figure class="wp-block-table"><table style="width:100%;border-collapse:separate;border-spacing:{ruimte}px;border:0"><tbody>'
             + ''.join('<tr>' + ''.join(r) + '</tr>' for r in rijen) + '</tbody></table></figure>')
 
 
@@ -33,14 +33,14 @@ def cel(inhoud, breedte, tekst=13, vulling='8px 2px'):
             f'border:1px solid {RAND};border-radius:8px;color:{INKT};font-size:{tekst}px;line-height:1.35">{inhoud}</td>')
 
 
-def weersymbool(r, manifest, extra):
+def weersymbool(r, manifest, extra, maat=44):
     """Eigen tekening als die is meegepubliceerd, anders een gewoon teken."""
     from symbolen import EMOJI, NAAM
     d, e = r['d'], extra.get(r['d'].isoformat(), {})
     code = symboolcode(r, d, ((manifest.get('kansen') or {}).get('sneeuw') or {}).get(d.isoformat()), e.get('onweer'), e.get('mist') is True)
     bestand = (manifest.get('symbolen') or {}).get(code)
     if bestand:
-        return f'<img src="{BASE}{bestand}" alt="{NAAM[code]}" width="44" height="44" style="width:44px;height:44px;margin:6px auto"/><br>'
+        return f'<img src="{BASE}{bestand}" alt="{NAAM[code]}" width="{maat}" height="{maat}" style="width:{maat}px;height:{maat}px;margin:6px auto"/><br>'
     return f'<span style="font-size:26px;line-height:1.5">{EMOJI[code]}</span><br>'
 
 
@@ -60,7 +60,7 @@ def nachtregel(manifest, n, d):
 
 
 def dagstrook(manifest, data=None):
-    rijen = valid(manifest.get('days', []))[:5]
+    rijen = valid(manifest.get('days', []))[:7]
     if not rijen:
         return ''
     ens, eerste, cellen = ensemble_by_date(manifest), rijen[0]['d'], []
@@ -70,16 +70,19 @@ def dagstrook(manifest, data=None):
         nachten = Nacht(manifest)
     except Exception:
         nachten = None
+    smal = len(rijen) > 5
     for r in rijen:
         d, h = r['d'], holiday(r['d'])
         nat = neerslag(r, (d - eerste).days, quantiles(ens.get(d), 'rain'))
-        onder = f'<br><span style="font-size:11px;color:{ZACHT}">{escape(FEEST.get(h, h))}</span>' if h else '<br><span style="font-size:11px">&nbsp;</span>'
+        if smal:
+            nat = nat.replace('± ', '')
+        onder = f'<br><span style="font-size:{9 if smal else 11}px;color:{ZACHT}">{escape(FEEST.get(h, h))}</span>' if h else '<br><span style="font-size:{9 if smal else 11}px">&nbsp;</span>'
         cellen.append(cel(
-            f'<strong>{KORT[d.weekday()]} {d.day}</strong>{onder}<br>{weersymbool(r, manifest, extra)}'
-            f'<strong style="font-size:22px;color:{ROOD}">{heel(r["max"])}°</strong><br>'
-            f'<strong style="font-size:16px;color:{BLAUW}">{heel(r["min"])}°</strong><br>'
-            f'<span style="font-size:12px">{escape(nat)}</span>{nachtregel(manifest, nachten, d)}', 20))
-    uit = tabel([cellen[i:i + 5] + ['<td style="border:0"></td>'] * (5 - len(cellen[i:i + 5])) for i in range(0, len(cellen), 5)])
+            f'<strong>{KORT[d.weekday()]} {d.day}</strong>{onder}<br>{weersymbool(r, manifest, extra, 34 if smal else 44)}'
+            f'<strong style="font-size:{19 if smal else 22}px;color:{ROOD}">{heel(r["max"])}°</strong><br>'
+            f'<strong style="font-size:{15 if smal else 16}px;color:{BLAUW}">{heel(r["min"])}°</strong><br>'
+            f'<span style="font-size:{11 if smal else 12}px">{escape(nat)}</span>{nachtregel(manifest, nachten, d)}', 100 // len(rijen), 12 if smal else 13, '7px 0' if smal else '8px 2px'))
+    uit = tabel([cellen], 2 if smal else 4)
     return uit + klein('Rood is het maximum, blauw het minimum.' + (' Onderaan staat de nacht na die dag, met de maan zoals hij er dan uitziet.' if '>nacht<' in uit else ''))
 
 
@@ -225,14 +228,15 @@ def sterren(manifest):
 
 
 def uurgrafiek(manifest):
-    x = (manifest.get('uurgrafiek') or {}).get('120')
-    if manifest.get('assets', {}).get('dag120') != 'dag120.png' or not x:
+    n, x = next(((k, v) for k, v in (manifest.get('uurgrafiek') or {}).items() if manifest.get('assets', {}).get(f'dag{k}') == f'dag{k}.png'), (0, None))
+    if not x:
         return ''
+    aantal = {5: 'vijf', 6: 'zes', 7: 'zeven'}[int(n) // 24]
     begin = datetime.fromisoformat(x['van']).date()
     momenten = [f'{label(date.fromordinal(begin.toordinal() + i))} tussen {b[0]} en {b[1]} uur' for i, b in enumerate(x['beste']) if b]
-    alt = 'Temperatuur, kans op neerslag, zon en wind per uur voor de komende vijf dagen.' + (' Beste moment buiten: ' + ', '.join(momenten) + '.' if momenten else '')
-    return ('<h2>Vijf dagen in beeld</h2>' + beeld('dag120.png', alt, ' style="display:block;width:100%;max-width:560px;margin:0 auto"')
-            + klein('Donkere vlakken: avond en nacht. Gele strook: zon. Wind in Beaufort. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer. De temperatuurlijn is blauw bij kou, groen bij zacht weer en geel tot rood bij warmte.'))
+    alt = f'Temperatuur, kans op neerslag, zon en wind per uur voor de komende {aantal} dagen.' + (' Beste moment buiten: ' + ', '.join(momenten) + '.' if momenten else '')
+    return (f'<h2>{aantal.capitalize()} dagen in beeld</h2>' + beeld(f'dag{n}.png', alt, ' style="display:block;width:100%;max-width:560px;margin:0 auto"')
+            + klein('Donkere vlakken: avond en nacht. Gele strook: zon. Daaronder de hoogste wind: ZW 4 is zuidwest, windkracht 4. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer. De temperatuurlijn is blauw bij kou, groen bij zacht weer en geel tot rood bij warmte.'))
 
 
 def overzicht(manifest, soort):
@@ -393,7 +397,7 @@ def pagina(data, manifest):
         veilig('Vannacht', vannacht, manifest),
         veilig('Sterren kijken', sterren, manifest),
         veilig('Zonneboog', zonneboog, manifest),
-        '<h2>Het weerbericht</h2>' if manifest.get('assets', {}).get('dag120') else '',
+        '<h2>Het weerbericht</h2>' if any(k.startswith('dag1') for k in manifest.get('assets', {})) else '',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Oud en nieuw', oudjaar, manifest),

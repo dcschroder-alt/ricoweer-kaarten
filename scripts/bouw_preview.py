@@ -249,7 +249,7 @@ async def main():
     try:
         # Eigen weersymbolen; zonder deze bestanden gebruikt de pagina gewone tekens.
         from symbolen import maak_symbolen
-        manifest['symbolen']=await asyncio.wait_for(maak_symbolen(out,nachten=[datetime.now(TZ).date()+timedelta(days=i) for i in range(-1,7)]),timeout=90)
+        manifest['symbolen']=await asyncio.wait_for(maak_symbolen(out,nachten=[datetime.now(TZ).date()+timedelta(days=i) for i in range(-1,9)]),timeout=90)
         write_json(out/'weerbericht.json',manifest)
     except Exception as exc:
         warn('Weersymbolen niet gemaakt',exc)
@@ -325,6 +325,8 @@ async def main():
     try:
         # Grafiek van de komende 72 uur; zonder uren verschijnt hij niet.
         from dagbeeld import maak_dagbeeld
+        # Zelfde windrichting per dag als in het geschreven bericht.
+        manifest['windrichting']={x['date']:x['dir'] for x in ((data or {}).get('localDetails') or {}).get('dagen') or [] if isinstance(x,dict) and x.get('date') and isinstance(x.get('dir'),(int,float))}
         nieuw=await asyncio.wait_for(maak_dagbeeld(out,manifest),timeout=40)
         write_json(out/'weerbericht.json',nieuw)
         manifest.update(nieuw)

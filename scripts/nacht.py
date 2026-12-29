@@ -120,9 +120,9 @@ def middernacht(d):
 # ---------- Uren ----------
 
 def haal_uren(haal=None):
-    """{tijd: [temp, dauwpunt, bewolking, zicht, vochtigheid, wind, weercode]} voor acht dagen."""
+    """{tijd: [temp, dauwpunt, bewolking, zicht, vochtigheid, wind, weercode]} voor negen dagen."""
     url = (f'https://api.open-meteo.com/v1/forecast?latitude={LAT}&longitude={LON}&hourly={",".join(VELDEN)}'
-           '&timezone=Europe%2FAmsterdam&wind_speed_unit=kmh&forecast_days=8&past_days=1')
+           '&timezone=Europe%2FAmsterdam&wind_speed_unit=kmh&forecast_days=9&past_days=1')
     if haal is None:
         def haal(u):
             for poging in range(4):
