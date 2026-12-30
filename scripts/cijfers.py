@@ -195,6 +195,18 @@ class Schrijver:
             uit += ' Er is ook kans op onweer.'
         return uit
 
+    def wind_samen(self, da, db, r):
+        """Eén windzin voor twee dagen; draait de wind duidelijk, dan beide richtingen."""
+        a, b = ((self.extra.get(d.isoformat()) or {}).get('dir') for d in (da, db))
+        if finite(a) and finite(b):
+            i, j = round(a / 45) % 8, round(b / 45) % 8
+            if min((i - j) % 8, (j - i) % 8) >= 2:
+                self.vorige_wind = None
+                uit = self.wind(da, r)
+                self.vorige_wind = None
+                return re.sub(rf' uit het {RICHTING[i]}\.', f', eerst uit het {RICHTING[i]} en later uit het {RICHTING[j]}.', uit, count=1)
+        return self.wind(da, r)
+
     def dag(self, r, d):
         return hoofd(naam(d, self.vandaag)) + ' ' + self.weer(r, d) + self.warmte(r, d) + self.wind(d, r)
 
@@ -208,7 +220,7 @@ def verder(rijen, ens, vandaag, sneeuw=None):
     qs = [quantiles(ens.get(d), 'tx') for _, d in rijen]
     tx = [heel(r['max']) for r, _ in rijen]
     namen = samen([naam(d, vandaag) for _, d in rijen])
-    zin = f'Voor {namen} is de verwachting onzekerder. '
+    zin = hoofd(namen) + (' zijn' if len(rijen) > 1 else ' is') + ' nog onzeker. '
     if all(qs):
         lo, hi = heel(min(q[0] for q in qs)), heel(max(q[2] for q in qs))
         zin += f'De maxima liggen waarschijnlijk tussen {lo} en {hi} graden. ' if hi > lo else f'Het wordt waarschijnlijk rond {lo} graden. '
@@ -227,7 +239,8 @@ def verder(rijen, ens, vandaag, sneeuw=None):
         zin += ' In de nachten is vorst mogelijk.'
     kans = [(v, d) for _, d in rijen if finite(v := (sneeuw or {}).get(d.isoformat())) and v >= 30]
     if kans:
-        zin += f' Op {naam(max(kans)[1], vandaag)} is er ook kans op sneeuw.' if len(kans) < len(rijen) else ' Er is ook kans op sneeuw.'
+        dag = naam(max(kans)[1], vandaag)
+        zin += ' Er is ook kans op sneeuw.' if len(kans) == len(rijen) else ' Dan is er ook kans op sneeuw.' if zin.endswith(f'het grootst op {dag}.') else f' Op {dag} is er ook kans op sneeuw.'
     return zin
 
 
@@ -329,7 +342,7 @@ def weerbericht(manifest, data):
         zin += (' en droog. ' if l >= 3 else '. Het blijft droog. ') if n == 0 else '. Een enkele bui is mogelijk. ' if n == 1 else '. Op beide dagen vallen er buien. ' if n == 2 else '. Het zijn natte dagen. '
         lo, hi = sorted((heel(a['max']), heel(b['max'])))
         zin += f'De maxima liggen rond {lo} graden.' if lo == hi else f'De maxima liggen tussen {lo} en {hi} graden.'
-        alineas.append(zin + s.wind(da, m))
+        alineas.append(zin + s.wind_samen(da, db, m))
     else:
         alineas += [s.dag(r, d) for r, d in rest]
     if rijen[5:]:

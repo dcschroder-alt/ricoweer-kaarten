@@ -91,6 +91,59 @@ AANHEF = re.compile(r'^((?:Vandaag|Vanavond en vannacht|Vanavond|Vannacht|Morgen
                     + DAGWOORD + r')(?:(?:, | en | tot en met | t/m )' + DAGWOORD + r')*)\b', re.I)
 
 
+def dagen_in(aanhef, rijen, vandaag):
+    """De dagen die een alinea in de aanhef noemt."""
+    from cijfers import naam
+    woorden = [x.strip().lower() for x in re.split(r',| en ', aanhef)]
+    return [r for r in rijen if naam(r['d'], vandaag).lower() in woorden]
+
+
+def dagkaarten(titel, alineas, manifest, data=None):
+    """Het weerbericht als kaarten: links symbool en temperatuur, rechts de tekst."""
+    vandaag = date.fromisoformat(manifest['publishedAt'][:10])
+    # Zonder gisteren: anders hoort 'dinsdag' vlak na middernacht bij de verkeerde week.
+    rijen = [r for r in valid(manifest.get('days', [])) if r['d'] >= vandaag][:8]
+    extra = {x['date']: x for x in ((data or {}).get('localDetails') or {}).get('dagen') or [] if isinstance(x, dict) and x.get('date')}
+    if not manifest.get('symbolen'):
+        return bericht(titel, alineas)
+    rand, kaarten_ = f'1px solid {RAND}', []
+    for a in alineas:
+        a = a.strip()
+        if not a:
+            continue
+        aanhef = AANHEF.match(a)
+        dagen = dagen_in(aanhef.group(1), rijen, vandaag) if aanhef else []
+        if dagen:
+            if len(dagen) == 1:
+                r = dagen[0]
+                links = (weersymbool(r, manifest, extra, 46).replace('margin:6px auto', 'margin:0 auto')
+                         + f'<strong style="font-size:18px;color:{ROOD}">{heel(r["max"])}°</strong> <strong style="font-size:14px;color:{BLAUW}">{heel(r["min"])}°</strong>')
+            else:
+                # Twee dagen samen: smalle kolommetjes naast elkaar.
+                links = ''.join(
+                    f'<span style="display:inline-block;width:32px;vertical-align:top;line-height:1.3"><strong style="font-size:12px;color:{ZACHT}">{KORT[r["d"].weekday()]}</strong><br>'
+                    + weersymbool(r, manifest, extra, 30).replace('margin:6px auto', 'margin:2px auto')
+                    + f'<strong style="font-size:15px;color:{ROOD}">{heel(r["max"])}°</strong><br><strong style="font-size:12px;color:{BLAUW}">{heel(r["min"])}°</strong></span>' for r in dagen[:2])
+        elif aanhef and aanhef.group(1).lower().startswith(('vanavond', 'vannacht')):
+            links = nachtregel(manifest, _nachten(manifest), vandaag).split('</span><br>')[-1].replace('width="28" height="28"', 'width="46" height="46"').replace('28px', '46px')
+        else:
+            links = ''
+        tekst = AANHEF.sub(r'<strong>\1</strong>', escape(a), count=1)
+        kaarten_.append([
+            f'<td style="width:72px;padding:12px 0 12px 6px;text-align:center;vertical-align:top;background:#ffffff;border:{rand};border-right:0;border-radius:8px 0 0 8px;line-height:1.35">{links}</td>',
+            f'<td style="padding:12px 14px 12px 10px;text-align:left;vertical-align:top;background:#ffffff;border:{rand};border-left:0;border-radius:0 8px 8px 0;color:{INKT};font-size:16px;line-height:1.6">{tekst}</td>'])
+    blok = tabel(kaarten_).replace('border-spacing:4px', 'border-spacing:0 8px')
+    return f'<h2>{escape(titel)}</h2>' + blok
+
+
+def _nachten(manifest):
+    try:
+        from nacht import Nacht
+        return Nacht(manifest)
+    except Exception:
+        return None
+
+
 def bericht(titel, alineas):
     uit = f'<h2>{escape(titel)}</h2>'
     for a in alineas:
@@ -254,6 +307,8 @@ def oudjaar(manifest):
     try:
         from wijzer import extra_zin, nachttegels
         tekst += extra_zin(manifest, ver)
+        # Windkracht en richting in één zin.
+        tekst = re.sub(r'(Er staat een [a-z ]*wind)\.( Windstoten[^.]*\.)? De wind komt (uit het \w+)\.', lambda q: f'{q[1]} {q[3]}.{q[2] or ""}', tekst)
         tegels = nachttegels(manifest) if ver <= 5 else []
         if len(tegels) >= 2:
             strook = tabel([[cel(f'<strong>{k}</strong><br>{nachtsymbool(manifest, t, p, k)}<strong style="font-size:19px;color:{ROOD if t >= 0 else BLAUW}">{heel(t)}°</strong><br>'
@@ -384,6 +439,8 @@ def pagina(data, manifest):
     if len(alineas) < 1 or sum(map(len, alineas)) < 60:
         raise ValueError('Weerbericht onvolledig')
     kop, rest = bericht(titel, alineas).split('</h2>', 1)
+    if eigen:
+        rest = (veilig('Dagkaarten', dagkaarten, titel, alineas, manifest, data) or kop + '</h2>' + rest).split('</h2>', 1)[1]
     return ''.join([
         veilig('Weerbeeld', weerbeeld, manifest),
         klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad · <a href="{KNMI_NU}">Actuele waarschuwingen van het KNMI</a>'),

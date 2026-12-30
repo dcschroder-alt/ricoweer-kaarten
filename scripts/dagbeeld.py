@@ -119,7 +119,8 @@ def teken(rij, beste=(), symbolen=(), richting=None):
     lo, hi = min(temps), max(temps)
     span = max(hi - lo, 4)
     mid = (hi + lo) / 2
-    y = lambda v: boven + hoog / 2 - (v - mid) / span * (hoog - 36)
+    zak, ruim = (6, 40) if lang else (0, 36)       # ruimte onder het woord Temperatuur
+    y = lambda v: boven + zak + hoog / 2 - (v - mid) / span * (hoog - ruim)
     punten = [(x(i), y(v)) for i, v in enumerate(temps)]
     lijn = vloeiend([a for a, _ in punten], [b for _, b in punten])
     if lo < 0 < hi:
