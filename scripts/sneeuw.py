@@ -34,13 +34,41 @@ def dagcijfers(n, d, nu):
     return cm, sum(c * t for _, c, t in uren) / cm, vak[0], vak[-1] + 1
 
 
+def te_warm(n, d, tmax, nu):
+    """Te zacht voor vlokken? De pluimen tellen korrelhagel uit winterse buien ook als sneeuw.
+
+    Doorslaggevend is de laagste natteboltemperatuur in de uren met neerslag; zonder uren het maximum."""
+    b, natte = datetime(d.year, d.month, d.day), []
+    for h in range(24):
+        u = n.uur(b + timedelta(hours=h))
+        if not u or b + timedelta(hours=h) < nu - timedelta(hours=1) or not finite(u['dauw']):
+            continue
+        if finite(u['code']) and u['code'] >= 51 or finite(u['mm']) and u['mm'] >= .1:
+            natte.append(u['t'] - (u['t'] - u['dauw']) / 3)
+    return min(natte) >= (1.5 if tmax >= 7 else 3) if len(natte) >= 3 else tmax >= 6.5
+
+
+def hagel_apart(manifest):
+    """Haalt hagel uit de sneeuwkans: {'sneeuw': ..., 'hagel': ...} voor manifest['kansen']."""
+    from cijfers import lucht
+    nu, n, kansen = datetime.fromisoformat(manifest['publishedAt']).replace(tzinfo=None), Nacht(manifest), manifest.get('kansen') or {}
+    sneeuw, hagel = dict(kansen.get('sneeuw') or {}), {}
+    for r in valid(gelijk(manifest).get('days', [])):
+        k, kans = r['d'].isoformat(), sneeuw.get(r['d'].isoformat())
+        if finite(kans) and kans >= 20 and r['d'] >= nu.date() and te_warm(n, r['d'], r['max'], nu):
+            sneeuw[k] = 0
+            if kans >= 30 and r['rain'] >= 1 and lucht(r, r['d']) >= 1:   # opklaringen: het zijn buien
+                hagel[k] = kans
+    return {**kansen, 'sneeuw': sneeuw, 'hagel': hagel}
+
+
 def verwachting(manifest):
     """[{dag, kans, soort, zin}] voor hooguit vier dagen; leeg als er geen sneeuw in zicht is."""
     nu, n, m = datetime.fromisoformat(manifest['publishedAt']).replace(tzinfo=None), Nacht(manifest), gelijk(manifest)
     uit = []
     for r in valid(m.get('days', [])):
         ver, kans = (r['d'] - nu.date()).days, (n.kansen.get('sneeuw') or {}).get(r['d'].isoformat())
-        if not 0 <= ver <= 5 or not finite(kans) or kans < 40 or r['rain'] < .3:
+        if not 0 <= ver <= 5 or not finite(kans) or kans < 40 or r['rain'] < .3 or te_warm(n, r['d'], r['max'], nu):
             continue
         c = dagcijfers(n, r['d'], nu)
         if not c:

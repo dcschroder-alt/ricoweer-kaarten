@@ -142,8 +142,13 @@ class Schrijver:
         sneeuw = self.kans('sneeuw', d) >= 40
         if n == 0:
             return zin + (' en blijft het droog.' if ',' not in zin else '. Het blijft droog.')
+        vlok = 'natte sneeuw' if r['max'] >= 3 else 'sneeuw'
+        hagel = self.kans('hagel', d) >= 30
+        klap = ' en een klap onweer' if ((self.extra.get(d.isoformat()) or {}).get('onweer') or 0) > 0 else ''
+        if n == 1 and hagel:
+            return zin + f'. Er kan een enkele bui vallen, mogelijk met hagel{klap}.'
         if n == 1 and sneeuw:
-            return zin + '. Er kan een enkele bui vallen, mogelijk ook met sneeuw.'
+            return zin + f'. Er kan een enkele bui vallen, mogelijk ook met {vlok}.'
         if n == 1:
             return zin + '. ' + self.kies('n1', ('Er kan een enkele bui vallen, maar meestal is het droog.', 'Een buitje is mogelijk, al is het vaker droog dan nat.'))
         hoeveel = f'ongeveer {heel(r["rain"])} mm'
@@ -153,7 +158,9 @@ class Schrijver:
             if deel:
                 return zin + f'. Overdag is het meestal droog; de neerslag valt vooral {"in de avond" if deel == "avond" else "in de nacht en vroege ochtend"}, samen {hoeveel}.'
         if sneeuw:
-            return zin + f'. Er valt af en toe neerslag, samen {hoeveel}. Daarbij is ook sneeuw mogelijk.'
+            return zin + f'. Er valt af en toe neerslag, samen {hoeveel}. Daarbij is ook {vlok} mogelijk.'
+        if hagel:
+            return zin + f'. Er trekken buien over, samen {hoeveel}. Daarbij is kans op hagel{klap}.'
         if s >= 2:
             return zin + (f'. Daarnaast trekken er stevige buien over, goed voor {hoeveel}.' if n == 3 else
                           '. ' + self.kies('b', (f'Tussendoor vallen ook buien, samen {hoeveel}.', f'Af en toe valt er een bui, met in totaal {hoeveel}.')))
@@ -191,7 +198,7 @@ class Schrijver:
             uit += f' Er zijn zware windstoten mogelijk, rond {5 * round(stoot / 5)} km/u.' if stoot >= 75 else f' Er kunnen windstoten voorkomen rond {5 * round(stoot / 5)} km/u.'
         if e.get('mist') is True:
             uit += ' In de ochtend kan plaatselijk mist voorkomen.'
-        if finite(e.get('onweer')) and e['onweer'] >= .15 and nat(r):
+        if finite(e.get('onweer')) and e['onweer'] >= .15 and nat(r) and not self.kans('hagel', d) >= 30:
             uit += ' Er is ook kans op onweer.'
         return uit
 
@@ -277,12 +284,14 @@ def in_het_kort(manifest, data):
     else:
         kern = ('blijft het droog' + zon, 'is het vaak droog' + zon, 'vallen er buien, met tussendoor zon' if s >= 2 else 'regent het af en toe', 'is het een natte dag')[n]
     uit = f'{hoofd(wie(d))} {kern}, bij ongeveer {t} {"graad" if abs(t) == 1 else "graden"}.'
+    if n >= 2 and kans('hagel', d) >= 30:
+        uit = uit[:-1] + '. Bij de buien kan hagel vallen.'
     # Het opvallendste daarna: gevaarlijk of nat weer, en een duidelijke omslag.
     later, extra = rijen[1:], []
     for soort, grens, tekst in (('stoten', 75, 'zijn er zware windstoten mogelijk'), ('sneeuw', 40, 'is er kans op sneeuw')):
         top = max(later, key=lambda p: kans(soort, p[1]))
         if kans(soort, top[1]) >= grens:
-            extra.append((top[1], tekst))
+            extra.append((top[1], tekst.replace('op sneeuw', 'op natte sneeuw') if top[0]['max'] >= 3 else tekst))
     natste = max(later[:5], key=lambda p: p[0]['rain'])
     if natste[0]['rain'] >= 8 and natste[1] not in [x for x, _ in extra]:
         extra.append((natste[1], 'valt er veel regen'))

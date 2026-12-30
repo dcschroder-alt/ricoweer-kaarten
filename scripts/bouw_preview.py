@@ -323,6 +323,17 @@ async def main():
         # Zonder deze uren vallen alleen krabben en sterren weg.
         warn('Nachturen niet beschikbaar',exc)
     try:
+        # Korrelhagel uit winterse buien is geen sneeuw.
+        from sneeuw import hagel_apart
+        manifest['kansen']=hagel_apart(manifest)
+        oud=manifest['publishedAt'][:4]+'-12-31'
+        if manifest.get('nieuwjaar') and manifest['kansen']['sneeuw'].get(oud)==0:
+            manifest['nieuwjaar']['sneeuw']=0
+        write_json(out/'weerbericht.json',manifest)
+        print('Hagel in plaats van sneeuw:',manifest['kansen']['hagel'],flush=True)
+    except Exception as exc:
+        warn('Hagel en sneeuw niet gescheiden',exc)
+    try:
         # Zelfde windrichting per dag in de grafiek en het geschreven bericht, ook als de app hem nog niet had.
         from nacht import vul_wind_aan
         manifest['windrichting']=vul_wind_aan(data,manifest.get('nachturen'))
