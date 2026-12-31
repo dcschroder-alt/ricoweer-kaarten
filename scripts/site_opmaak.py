@@ -280,14 +280,6 @@ def sterren(manifest):
                    + klein('De dag is de avond waarop de nacht begint. Het plaatje laat zien hoe de maan er dan uitziet.' + (' Bij veel maanlicht zie je minder sterren.' if licht else '')))
 
 
-def facebookknop(manifest):
-    if manifest.get('assets', {}).get('facebook') != 'facebook.jpg':
-        return ''
-    from facebook import deellink
-    return (f'<p><a href="{escape(deellink(manifest), quote=True)}" target="_blank" rel="noopener" style="display:inline-block;padding:9px 18px;border-radius:20px;'
-            'background:#1467d8;color:#ffffff;font-size:15px;font-weight:700;text-decoration:none">Deel op Facebook</a></p>')
-
-
 def uurgrafiek(manifest):
     n, x = next(((k, v) for k, v in (manifest.get('uurgrafiek') or {}).items() if manifest.get('assets', {}).get(f'dag{k}') == f'dag{k}.png'), (0, None))
     if not x:
@@ -295,8 +287,7 @@ def uurgrafiek(manifest):
     aantal = {5: 'vijf', 6: 'zes', 7: 'zeven'}[int(n) // 24]
     alt = f'Temperatuur, kans op neerslag, zon en wind per uur voor de komende {aantal} dagen.'
     return (f'<h2>{aantal.capitalize()} dagen in beeld</h2>' + beeld(f'dag{n}.png', alt, ' style="display:block;width:100%;margin:0 auto;border-radius:8px"')
-            + klein('Het verloop van uur tot uur. Donker is avond en nacht, de gele strook is zon.' + (' Paars: daar kan natte sneeuw of sneeuw vallen.' if x.get('sneeuw') else '') + ' De pijl wijst met de wind mee, met de hoogste windkracht van de dag.')
-            + facebookknop(manifest))
+            + klein('Het verloop van uur tot uur. Donker is avond en nacht, de gele strook is zon.' + (' Paars: daar kan natte sneeuw of sneeuw vallen.' if x.get('sneeuw') else '') + ' De pijl wijst met de wind mee, met de hoogste windkracht van de dag.'))
 
 
 def overzicht(manifest, soort):
