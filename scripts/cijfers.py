@@ -299,7 +299,7 @@ def in_het_kort(manifest, data):
         extra.append((natste[1], 'valt er veel regen'))
     extra = sorted(extra[:2])
     if extra:
-        uit += ' ' + hoofd(' en '.join(f'{"op " if holiday(a) else ""}{wie(a)} {b}' for a, b in extra)) + '.'
+        uit += ' ' + hoofd(' en '.join(f'{"op " if holiday(a) and wie(a) != "morgen" else ""}{wie(a)} {b}' for a, b in extra)) + '.'
     for i in range(1, len(rijen) - 1):
         voor, na = sum(x['max'] for x, _ in rijen[:i]) / i, [x['max'] for x, _ in rijen[i:]]
         if len(na) >= 2 and abs(sum(na) / len(na) - voor) >= 3 and all(abs(x - voor) >= 2 and (x - voor) * (na[0] - voor) > 0 for x in na):

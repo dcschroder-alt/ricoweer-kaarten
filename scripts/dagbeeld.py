@@ -6,14 +6,13 @@ dezelfde dagcijfers als de tekst en de dagstrook. Geen nieuwe weerdata.
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from cijfers import daglengte, finite, gelijk, heel, symboolcode, valid
-from pluimen import B, INKT, KORT, LIJN, ZACHT, Doek
-from symbolen import SVG, VERLOPEN, nachtsvg
+from cijfers import daglengte, finite, gelijk, heel, valid
+from pluimen import INKT, KORT, ZACHT, Doek
 from uren import G, K, T, W, Z, _zomer, beste_moment, geschaald
 from weer_detail import bft
 
 TERMIJNEN = (168, 144, 120)    # zeven hele dagen, zoals het weerbericht; minder als er uren ontbreken
-L = R = 8                      # smalle marges: er zijn geen getallen langs de as
+BREED = 640                    # even breed als de dagkaartjes erboven, zodat de dagen onder elkaar staan
 ROOD, BLAUW, GEEL, NACHT, GROEN = '#c8102e', '#2f8fd0', '#f5b921', '#e6ebf3', '#3f8f4f'
 
 
@@ -67,161 +66,128 @@ def vloeiend(xs, ys, keer=4):
 STREEK = ('N', 'NO', 'O', 'ZO', 'Z', 'ZW', 'W', 'NW')
 
 
-def teken(rij, beste=(), symbolen=(), richting=None):
+def teken(rij, beste=(), richting=None, vlokken=()):
+    """Het verloop per uur. De kolommen vallen onder de dagkaartjes; wat daar al staat, staat hier niet nog eens."""
     n = len(rij) - 1
-    d = Doek(list(range(n)))
-    zeven = n > 144                                # smallere kolommen: iets kleinere tekst en symbolen
-    stap = (B - L - R) / n
-    lang = n >= 120                                # per dag een hoogste en laagste getal
-    om, blok = (24, 24) if lang else (3, 3) if n == 24 else (6, 6)       # afstand tussen de getallen in uren
-    spleet, groot = (1, 20) if n == 24 else (.5, 18) if n == 48 else (.25, 16) if n == 72 else (0, 18 if n < 240 else 16)
-    x = lambda i: L + i * stap
-    # Compact: zon als strook onder de neerslag, wind op een regel.
-    boven, hoog = 56, 86
-    onder_regen, h_regen, h_zon = 224, 40, 11
-    onder_zon = onder_regen + 4 + h_zon
+    d, dagen, stap = Doek(list(range(n))), n // 24, BREED / n
+    kol = BREED / dagen
+    x, mid = (lambda i: i * stap), (lambda i: (i + .5) * kol)
+    RAND_W = ' stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke"'
+    TOP, ONDER, HOOG, ZON = 36, 232, 40, 13
+    vlak = ONDER + 4 + ZON
     # Nacht iets donkerder, in halve uren zodat de overgang klopt.
-    for i in range(2 * n):
-        t = rij[0][0] + timedelta(minutes=30 * i + 15)
-        if not is_dag(t):
-            d.rect(L + i * stap / 2, 30, stap / 2 + .3, onder_zon - 30, NACHT)
-    drie = [i for i, (t, _) in enumerate(rij) if t.hour % om == 0]
-    for i in drie:
-        t = rij[i][0]
-        sterk = t.hour == 0
-        d.uit.append(f'<line x1="{x(i):.1f}" x2="{x(i):.1f}" y1="30" y2="{onder_zon}" stroke="{"#9fb0bf" if sterk else LIJN}" stroke-width="{1.4 if sterk else 1}"/>')
-        if not lang and (n < 72 or t.hour % 12 == 0):
-            d.tekst(min(max(x(i), L + 6), B - R - 6), onder_zon + 21, t.hour, 17, INKT, 700 if sterk else 400, 'middle')
-    kopvan = len(d.uit)
-    # Dagnamen boven het vlak.
-    delen, vorige = [], 0
-    for i, (t, _) in enumerate(rij[1:], 1):
-        if t.hour == 0:
-            delen.append((vorige, i, rij[vorige][0])); vorige = i
-    delen.append((vorige, n, rij[vorige][0]))
-    vol = 'maandag dinsdag woensdag donderdag vrijdag zaterdag zondag'.split()
-    for a, b, t in delen:
-        if lang:
-            if b - a >= 14:
-                d.tekst((x(a) + x(b)) / 2, 22, f'{KORT[t.weekday()]} {t.day}', 17 if n < 240 else 14, INKT, 700, 'middle')
-        elif (b - a) * stap >= 82:
-            d.tekst((x(a) + x(b)) / 2, 22, vol[t.weekday()], 17, INKT, 700, 'middle')
-    # Symbolen: overdag midden in de dagkolom, de nacht kleiner op de grens tussen twee dagen.
-    plaatjes = []
-    if symbolen:
-        for uur, code, nacht in symbolen:
-            m = (21 if zeven else 27) if nacht else (36 if zeven else 42)
-            plaatjes.append(f'<svg x="{x(uur) - m / 2:.1f}" y="{30 + (42 - m) / 2:.1f}" width="{m}" height="{m}" viewBox="0 0 64 64" fill="none">{nachtsvg(code, (rij[0][0] + timedelta(hours=uur - 24)).date()) if nacht else SVG[code]}</svg>')
-    dagkop = d.uit[kopvan:]
-    del d.uit[kopvan:]
-    # Temperatuur
+    van = None
+    for i in range(2 * n + 1):
+        donker = i < 2 * n and not is_dag(rij[0][0] + timedelta(minutes=30 * i + 15))
+        if donker and van is None:
+            van = i
+        if not donker and van is not None:
+            d.rect(van * stap / 2, TOP, (i - van) * stap / 2, vlak - TOP, NACHT)
+            van = None
+    for k in range(dagen):
+        t = rij[24 * k][0]
+        d.tekst(mid(k), 25, f'{KORT[t.weekday()]} {t.day}', 20, INKT, 700, 'middle')
+        if k:
+            d.uit.append(f'<line x1="{k * kol:.1f}" x2="{k * kol:.1f}" y1="{TOP}" y2="{vlak}" stroke="#b4c0cc" stroke-width="1.3"/>')
+    # Temperatuur: lijn met een zacht gekleurd vlak eronder.
     temps = [u[T] for _, u in rij]
     lo, hi = min(temps), max(temps)
-    span = max(hi - lo, 4)
-    mid = (hi + lo) / 2
-    zak, ruim = (6, 40) if lang else (0, 36)       # ruimte onder het woord Temperatuur
-    y = lambda v: boven + zak + hoog / 2 - (v - mid) / span * (hoog - ruim)
-    punten = [(x(i), y(v)) for i, v in enumerate(temps)]
-    lijn = vloeiend([a for a, _ in punten], [b for _, b in punten])
-    if lo < 0 < hi:
-        d.uit.append(f'<line x1="{L}" x2="{B - R}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="{BLAUW}" stroke-dasharray="4 4"/>')
-    d.uit.append(f'{tempverloop(y)}<path d="{lijn}" fill="none" stroke="url(#tl)" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>')
-    if lang:
-        for a, b, _ in delen:
-            if b - a < 14:
-                continue
-            # Midden in de dagkolom, boven en onder de lijn: zo botsen getallen nooit.
-            dag, m = temps[a:b], (x(a) + x(b)) / 2
-            dicht = [temps[i] for i in range(a, b) if abs(x(i) - m) <= 18]
-            d.halo(m, min(y(max(dicht)), y(max(dag)) + 14) - 9, f'{heel(max(dag))}°', groot, ROOD)
-            d.halo(m, max(y(min(dicht)), y(min(dag)) - 14) + 20, f'{heel(min(dag))}°', groot, '#126b9e')
-    for i in [] if lang else drie:
-        if 14 < x(i) - L < B - L - R - 12:
-            d.uit.append(f'<circle cx="{x(i):.1f}" cy="{y(temps[i]):.1f}" r="3.5" fill="{ROOD}"/>')
-            d.halo(x(i), y(temps[i]) - 12, f'{heel(temps[i])}°', groot, INKT)
-    # Kans op neerslag; hoort bij het uur vóór het tijdstip.
-    kop = lambda yy, t: d.tekst(L + 4, yy, t, 16, INKT, 700, 'start', ' stroke="#ffffff" stroke-width="3" stroke-linejoin="round" paint-order="stroke"')
-    kop(50, 'Temperatuur')
+    span, hart = max(hi - lo, 5), (hi + lo) / 2
+    y = lambda v: 114 - (v - hart) / span * 50
+    for g in range(-30, 45, 10 if span > 14 else 5):
+        if hart - span * .62 <= g <= hart + span * .62:
+            d.uit.append(f'<line x1="0" x2="{BREED}" y1="{y(g):.1f}" y2="{y(g):.1f}" stroke="{"#2f6fb5" if g == 0 else "#aab6c1"}" stroke-width="1" stroke-dasharray="3 4"/>')
+    ys = [y(v) for v in temps]
+    lijn, glad = vloeiend([x(i) for i in range(n + 1)], ys), ys
+    for _ in range(4):
+        glad = [glad[0]] + [(glad[i - 1] + 2 * glad[i] + glad[i + 1]) / 4 for i in range(1, n)] + [glad[-1]]
+    d.uit.append(f'{tempverloop(y)}<linearGradient id="tv" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+                 f'<mask id="tm"><rect x="0" y="60" width="{BREED}" height="94" fill="url(#tv)"/></mask>'
+                 f'<path d="{lijn} L{BREED},154 L0,154 Z" fill="url(#tl)" mask="url(#tm)"/>'
+                 f'<path d="{lijn}" fill="none" stroke="url(#tl)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>')
+    for g in range(-30, 45, 10 if span > 14 else 5):
+        if hart - span * .62 <= g <= hart + span * .62:
+            d.tekst(BREED - 6, y(g) + 5, f'{g}°', 15, ZACHT, 400, 'end', RAND_W)
+    # Alleen het zachtste en het koudste moment van de hele periode.
+    if heel(hi) - heel(lo) >= 2:
+        for v, kleur, onder in ((hi, ROOD, 0), (lo, '#126b9e', 1)):
+            i = temps.index(v)
+            d.uit.append(f'<circle cx="{min(max(x(i), 7), BREED - 7):.1f}" cy="{glad[i]:.1f}" r="5.5" fill="{kleur}" stroke="#ffffff" stroke-width="2.5"/>')
+            d.tekst(min(max(x(i), 22), BREED - 48), glad[i] + (25 if onder and x(i) > 170 else -12), f'{heel(v)}°', 20, kleur, 700, 'middle', RAND_W)
+    kop = lambda yy, t: d.tekst(7, yy, t, 17, INKT, 700, 'start', RAND_W)
+    kop(55, 'Temperatuur')
+    # Kans op neerslag; hoort bij het uur vóór het tijdstip. Paars: koud genoeg voor vlokken.
     kansen = [rij[i + 1][1][K] if finite(rij[i + 1][1][K]) else 0 for i in range(n)]
-    kop(onder_regen - h_regen - 20, 'Kans op neerslag')
-    d.uit.append(f'<line x1="{L}" x2="{B - R}" y1="{onder_regen}" y2="{onder_regen}" stroke="#b9c4cd"/>')
+    d.uit.append('<linearGradient id="rg" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="186" y2="232"><stop offset="0" stop-color="#1f6fc4"/><stop offset="1" stop-color="#6db7ea"/></linearGradient>'
+                 '<linearGradient id="sg" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="186" y2="232"><stop offset="0" stop-color="#6b57c9"/><stop offset="1" stop-color="#b3a6ee"/></linearGradient>')
     for i, k in enumerate(kansen):
-        if k < 3:
-            continue
-        d.rect(x(i) + spleet, onder_regen - h_regen * k / 100, stap - 2 * spleet, h_regen * k / 100, BLAUW, 2)
-    # Eén getal per blok van drie uur, alleen als de kans telt.
-    for a, b in [(p, q) for p, q, _ in delen if q - p >= 14] if lang else [(p, min(n, p + blok)) for p in range(0, n, blok)]:
-        k = max(kansen[a:b])
+        if k >= 3:
+            d.rect(x(i) + .25, ONDER - HOOG * k / 100, stap - .5, HOOG * k / 100, 'url(#sg)' if i + 1 in vlokken else 'url(#rg)', 1.2)
+    d.uit.append(f'<line x1="0" x2="{BREED}" y1="{ONDER}" y2="{ONDER}" stroke="#b9c4cd"/>')
+    kop(167, 'Kans op neerslag')
+    for a in range(0, n, 24):
+        k = max(kansen[a:a + 24])
         if k >= 15:
-            # Bij de hoogste balk, maar binnen het eigen vak.
-            top = a + kansen[a:b].index(k)
-            breed_ = [i for i in range(top, b) if kansen[i] >= k - 1 and all(kansen[q] >= k - 1 for q in range(top, i + 1))]
-            m = min(max(x(top) + len(breed_) * stap / 2, x(a) + 22), x(b) - 22) if lang else (x(a) + x(b)) / 2
-            d.halo(m, onder_regen - h_regen * k / 100 - 6, f'{5 * heel(k / 5)}%', 16 if n < 72 else 14, '#1b5f8f')
-    # Zon als strook: hoe voller het geel, hoe meer zon in dat uur.
+            top = a + kansen[a:a + 24].index(k)
+            eind = top
+            while eind + 1 < a + 24 and kansen[eind + 1] >= k - 1:
+                eind += 1
+            m = min(max(x(top) + (eind - top + 1) * stap / 2, x(a) + 26), x(a) + kol - 26)
+            d.tekst(m, ONDER - HOOG * k / 100 - 6, f'{5 * heel(k / 5)}%', 17, '#1b5f8f', 700, 'middle', RAND_W)
+    # Zon als strook, met het aantal uren eronder.
     zon = [rij[i + 1][1][Z] if finite(rij[i + 1][1][Z]) else 0 for i in range(n)]
-    d.rect(L, onder_zon - h_zon, B - L - R, h_zon, '#dfe4ea', 0)
+    d.rect(0, vlak - ZON, BREED, ZON, '#dfe4ea')
     for i, z in enumerate(zon):
         if z >= .05:
-            d.uit.append(f'<rect x="{x(i):.1f}" y="{onder_zon - h_zon}" width="{stap + .2:.1f}" height="{h_zon}" fill="{GEEL}" fill-opacity="{.25 + .75 * min(1, z):.2f}"/>')
-    # Hoogste wind per dag in Beaufort
-    winden, by = [u[W] for _, u in rij], onder_zon + 24
+            d.uit.append(f'<rect x="{x(i):.1f}" y="{vlak - ZON}" width="{stap + .2:.1f}" height="{ZON}" fill="{GEEL}" fill-opacity="{.3 + .7 * min(1, z):.2f}"/>')
+    for k in range(dagen):
+        u = heel(sum(zon[24 * k:24 * k + 24]))
+        d.tekst(mid(k), vlak + 21, f'{u} uur zon' if u else 'geen zon', 16, '#8a5a00' if u else ZACHT, 700 if u else 400, 'middle')
+    # Hoogste wind per dag; de pijl wijst met de wind mee en kleurt bij veel wind.
+    winden, by = [u[W] for _, u in rij], vlak + 50
     if all(finite(v) for v in winden):
-        for a, b, t in delen:
-            if b - a >= 14:
-                r = (richting or {}).get(t.date().isoformat())
-                d.tekst((x(a) + x(b)) / 2, by, f'{STREEK[round(r / 45) % 8] if finite(r) else "wind"} {bft(max(winden[a:b]))}', 16, INKT, 700, 'middle')
-        by += 27
+        for k in range(dagen):
+            kracht = bft(max(winden[24 * k:24 * k + 25]))
+            r = (richting or {}).get(rij[24 * k][0].date().isoformat())
+            kleur = '#b3261e' if kracht >= 7 else '#c26a00' if kracht >= 6 else '#3c6e96'
+            if finite(r):
+                d.uit.append(f'<path d="M0,-10 L6.5,7 L0,3.2 L-6.5,7 Z" fill="{kleur}" transform="translate({mid(k) - 24:.1f} {by - 6}) rotate({(r + 180) % 360:.0f})"/>')
+            d.tekst(mid(k) + (10 if finite(r) else 0), by, f'{STREEK[round(r / 45) % 8] if finite(r) else "wind"} {kracht}', 18, kleur if kracht >= 6 else INKT, 700, 'middle')
+        by += 33
     stoot = max((u[G] for _, u in rij[1:] if finite(u[G])), default=0)
     if beste:
-        d.tekst(L + 4, by, 'Beste moment buiten', 16, INKT, 700)
+        d.tekst(7, by, 'Beste moment buiten', 17, INKT, 700)
     if stoot >= 50:
-        d.tekst(B - R - 4 if beste else L + 4, by, f'windstoten tot {5 * heel(stoot / 5)} km/u', 15, ZACHT, 400, 'end' if beste else 'start')
-    einde = by + 10
-    # Beste moment om naar buiten te gaan, in het vak van de dag zelf.
+        d.tekst(BREED - 7 if beste else 7, by, f'windstoten tot {5 * heel(stoot / 5)} km/u', 16, ZACHT, 400, 'end' if beste else 'start')
+    einde = by + 12
     if beste:
-        for (a, b, _), moment in zip(delen, beste):
-            m = (x(a) + x(b)) / 2
+        for k, moment in enumerate(beste):
             if not moment:
-                d.tekst(m, by + 26, 'geen' if moment is None else '–', 16, ZACHT, 400, 'middle')
+                d.tekst(mid(k), by + 30, 'geen' if moment is None else '–', 17, ZACHT, 400, 'middle')
                 continue
-            van, tot, soort = moment
+            a, b, soort = moment
             droog = soort == 'droog'
-            d.uit.append(f'<rect x="{x(a) + 4:.1f}" y="{by + 7}" width="{x(b) - x(a) - 8:.1f}" height="27" rx="8" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
-            d.tekst(m, by + 26, f'{van}–{tot}' + ('' if zeven else ' u'), 16, '#ffffff' if droog else GROEN, 700, 'middle')
-        einde = by + 38
-    zak = 46 if symbolen else 0
-    return (f'<svg width="{B}" height="{einde + zak}" viewBox="0 0 {B} {einde + zak}"><defs>{VERLOPEN}</defs>{"".join(dagkop)}{"".join(plaatjes)}'
-            f'<g transform="translate(0 {zak})">{"".join(d.uit)}</g></svg>')
+            d.uit.append(f'<rect x="{k * kol + 6:.1f}" y="{by + 9}" width="{kol - 12:.1f}" height="31" rx="15.5" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
+            d.tekst(mid(k), by + 30.5, f'{a}–{b}', 18, '#ffffff' if droog else GROEN, 700, 'middle')
+        einde = by + 51
+    return f'<svg width="{BREED}" height="{einde}" viewBox="0 0 {BREED} {einde}">{"".join(d.uit)}</svg>'
 
 
-def dagsymbolen(manifest, rij):
-    """[(uur, code, nacht)] uit dezelfde uren als de grafiek; leeg als er iets ontbreekt."""
-    from nacht import Nacht, nachtcode
-    from weerbeeld import blokcode
-    n = Nacht(manifest)
-    m = gelijk(manifest)
-    uren, start, dagen = geschaald(m), rij[0][0], {r['d']: r for r in valid(m.get('days', []))}
-    natte = ('buitje', 'buien', 'lichteregen', 'regen', 'hevig', 'nattesneeuw', 'sneeuwbui', 'sneeuw')
-    kans = lambda t: ((manifest.get('kansen') or {}).get('sneeuw') or {}).get(t.date().isoformat()) or 0
-    uit = []
-    for i in range((len(rij) - 1) // 24):
-        d = start + timedelta(days=i)
-        code = blokcode(uren, d + timedelta(hours=8), d + timedelta(hours=18), kans(d))
-        if code in natte and d.date() in dagen:
-            # Valt er overdag iets, dan hetzelfde symbool als in de dagstrook.
-            heel_ = symboolcode(dagen[d.date()], d.date(), kans(d))
-            code = heel_ if heel_ in natte else code
-        uit.append((24 * i + 12, code, False))
-        if i:
-            uit.append((24 * i, nachtcode(n, d.date() - timedelta(days=1)), True))
-    return uit if all(c for _, c, _ in uit) else []
+def vlokuren(manifest, rij):
+    """Nummers van de uren waarin neerslag als (natte) sneeuw kan vallen."""
+    from nacht import Nacht
+    n, kansen, uit = Nacht(manifest), (manifest.get('kansen') or {}).get('sneeuw') or {}, set()
+    for i, (t, _) in enumerate(rij):
+        u = n.uur(t)
+        if (kansen.get(t.date().isoformat()) or 0) >= 40 and u and finite(u['dauw']) and u['t'] - (u['t'] - u['dauw']) / 3 <= 2.5:
+            uit.add(i)
+    return uit
 
 
-def pagina(rij, beste=(), symbolen=(), richting=None):
+def pagina(rij, beste=(), richting=None, vlokken=()):
     return (f'<!doctype html><html lang="nl"><meta charset="utf-8"><style>*{{box-sizing:border-box}}body{{margin:0;background:#eee9e1;font-family:"Liberation Sans",Arial,Helvetica,sans-serif;color:{INKT}}}'
-            '#p{width:512px;padding:14px 16px 10px;background:#ffffff}svg{display:block;font-family:inherit}</style>'
-            f'<div id="p">{teken(rij, beste, symbolen, richting)}</div></html>')
+            f'#p{{width:{BREED}px;background:#ffffff}}svg{{display:block;font-family:inherit}}</style>'
+            f'<div id="p">{teken(rij, beste, richting, vlokken)}</div></html>')
 
 
 async def maak_dagbeeld(uit, manifest, executable_path=None):
@@ -230,18 +196,19 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
     reeksen = next(({n: r} for n in TERMIJNEN if (r := verzamel(manifest, n))), {})
     if not reeksen:
         raise ValueError('Uurgegevens onvolledig')
-    beelden = {}
+    beelden, paars = {}, {}
     async with async_playwright() as p:
         browser = await p.chromium.launch(**({'executable_path': executable_path} if executable_path else {}))
         try:
-            page = await browser.new_page(viewport={'width': 512, 'height': 700}, device_scale_factor=2, java_script_enabled=False)
+            page = await browser.new_page(viewport={'width': BREED, 'height': 700}, device_scale_factor=2, java_script_enabled=False)
             for n, (rij, beste) in reeksen.items():
                 try:
-                    symbolen = dagsymbolen(manifest, rij)
+                    vlokken = vlokuren(manifest, rij)
                 except Exception as fout:
-                    symbolen = []
-                    print(f'::warning::Symbolen in de grafiek overgeslagen: {type(fout).__name__}: {fout}', flush=True)
-                await page.set_content(pagina(rij, beste, symbolen, manifest.get('windrichting')), wait_until='load', timeout=6000)
+                    vlokken = set()
+                    print(f'::warning::Sneeuwuren in de grafiek overgeslagen: {type(fout).__name__}: {fout}', flush=True)
+                await page.set_content(pagina(rij, beste, manifest.get('windrichting'), vlokken), wait_until='load', timeout=6000)
+                paars[n] = any(i in vlokken and finite(rij[i][1][K]) and rij[i][1][K] >= 10 for i in range(1, len(rij)))
                 beelden[n] = await page.locator('#p').screenshot(type='png', animations='disabled', timeout=8000)
                 if len(beelden[n]) < 15000:
                     raise ValueError(f'Grafiek {n} uur lijkt leeg')
@@ -250,5 +217,5 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
     for n, beeld in beelden.items():
         (Path(uit) / f'dag{n}.png').write_bytes(beeld)
         print(f'Grafiek {n} uur: {len(beeld)} bytes', flush=True)
-    return {**manifest, 'uurgrafiek': {str(n): {'van': r[0][0][0].isoformat(), 'beste': r[1]} for n, r in reeksen.items()},
+    return {**manifest, 'uurgrafiek': {str(n): {'van': r[0][0][0].isoformat(), 'beste': r[1], 'sneeuw': paars.get(n, False)} for n, r in reeksen.items()},
             'assets': {**manifest.get('assets', {}), **{f'dag{n}': f'dag{n}.png' for n in beelden}}}

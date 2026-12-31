@@ -117,7 +117,7 @@ def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
         elif av['rain'] >= 2:
             uit = f'{wie} valt er nog regen, later wordt het minder'
         elif na['rain'] >= 2:
-            uit = f'{wie} valt er af en toe regen, vooral in de nacht'
+            uit = f'{wie} valt er af en toe regen, later wat meer'
         else:
             uit = f'{wie} ' + kies('avn', ('kan er een bui vallen', 'is een bui mogelijk'))
         return uit + wit + '. ' + los

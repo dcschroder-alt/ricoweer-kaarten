@@ -288,8 +288,8 @@ def uurgrafiek(manifest):
     begin = datetime.fromisoformat(x['van']).date()
     momenten = [f'{label(date.fromordinal(begin.toordinal() + i))} tussen {b[0]} en {b[1]} uur' for i, b in enumerate(x['beste']) if b]
     alt = f'Temperatuur, kans op neerslag, zon en wind per uur voor de komende {aantal} dagen.' + (' Beste moment buiten: ' + ', '.join(momenten) + '.' if momenten else '')
-    return (f'<h2>{aantal.capitalize()} dagen in beeld</h2>' + beeld(f'dag{n}.png', alt, ' style="display:block;width:100%;max-width:560px;margin:0 auto"')
-            + klein('Donkere vlakken: avond en nacht. Gele strook: zon. Daaronder de hoogste wind: ZW 4 is zuidwest, windkracht 4. Groen gevuld: droog. Alleen een groene rand: de meeste kans op droog weer. De temperatuurlijn is blauw bij kou, groen bij zacht weer en geel tot rood bij warmte.'))
+    return (f'<h2>{aantal.capitalize()} dagen in beeld</h2>' + beeld(f'dag{n}.png', alt, ' style="display:block;width:100%;margin:0 auto;border-radius:8px"')
+            + klein('Het verloop van uur tot uur. Donker is avond en nacht, de gele strook is zon.' + (' Paars: daar kan natte sneeuw of sneeuw vallen.' if x.get('sneeuw') else '') + ' De pijl wijst met de wind mee, met de hoogste windkracht van de dag. Groen gevuld is droog, een groene rand heeft de meeste kans op droog weer.'))
 
 
 def overzicht(manifest, soort):
