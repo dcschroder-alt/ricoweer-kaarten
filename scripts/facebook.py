@@ -27,10 +27,16 @@ def deellink(manifest):
 
 def tekening(manifest):
     m = gelijk(manifest)
-    n = next((k for k in (168, 144, 120) if verzamel(manifest, k)), 0)
-    if not n:
+    # Vandaag is al bijna voorbij en heeft in de app een eigen plaatje: begin bij morgen.
+    vandaag, rij = datetime.fromisoformat(manifest['publishedAt']).date(), None
+    for n in (192, 168, 144, 120):
+        rij = verzamel(manifest, n)
+        if rij:
+            rij = [x for x in rij if x[0].date() > vandaag][:169]
+            break
+    if not rij or len(rij) < 97:
         raise ValueError('Uurgegevens onvolledig')
-    rij = verzamel(manifest, n)
+    n = len(rij) - 1
     dagen, kans = {r['d']: r for r in valid(m.get('days', []))}, (manifest.get('kansen') or {}).get('sneeuw') or {}
     kol, uit = B / (n // 24), []
     for k in range(n // 24):
