@@ -8,18 +8,18 @@ from pathlib import Path
 
 from cijfers import daglengte, finite, gelijk, heel, valid
 from pluimen import INKT, KORT, ZACHT, Doek
-from uren import G, K, T, W, Z, _zomer, beste_moment, geschaald
+from uren import G, K, T, W, Z, _zomer, geschaald
 from weer_detail import bft
 
 TERMIJNEN = (168, 144, 120)    # zeven hele dagen, zoals het weerbericht; minder als er uren ontbreken
 BREED = 640                    # even breed als de dagkaartjes erboven, zodat de dagen onder elkaar staan
-ROOD, BLAUW, GEEL, NACHT, GROEN = '#c8102e', '#2f8fd0', '#f5b921', '#e6ebf3', '#3f8f4f'
+ROOD, GEEL, NACHT = '#c8102e', '#f5b921', '#e6ebf3'
 
 
 def verzamel(manifest, n=120):
-    """(rij, beste): n + 1 uren vanaf middernacht van de eerste dag, of None."""
+    """n + 1 uren vanaf middernacht van de eerste dag, of None."""
     m = gelijk(manifest)
-    nu, dagen, uren = datetime.fromisoformat(manifest['publishedAt']), valid(m.get('days', [])), geschaald(m)
+    dagen, uren = valid(m.get('days', [])), geschaald(m)
     if not dagen:
         return None
     start, rij = datetime.combine(dagen[0]['d'], datetime.min.time()), []
@@ -31,8 +31,7 @@ def verzamel(manifest, n=120):
         if not u:
             return None
         rij.append((t, u))
-    beste = [beste_moment(uren, d, nu.hour + 1 if d == nu.date() else 8) or (False if d == nu.date() else None) for d in (start.date() + timedelta(days=i) for i in range(n // 24))]
-    return rij, beste
+    return rij
 
 
 # Kleur van de temperatuurlijn: blauw bij kou, groen bij zacht weer, geel en rood bij warmte.
@@ -66,7 +65,7 @@ def vloeiend(xs, ys, keer=4):
 STREEK = ('N', 'NO', 'O', 'ZO', 'Z', 'ZW', 'W', 'NW')
 
 
-def teken(rij, beste=(), richting=None, vlokken=()):
+def teken(rij, richting=None, vlokken=()):
     """Het verloop per uur. De kolommen vallen onder de dagkaartjes; wat daar al staat, staat hier niet nog eens."""
     n = len(rij) - 1
     d, dagen, stap = Doek(list(range(n))), n // 24, BREED / n
@@ -153,23 +152,12 @@ def teken(rij, beste=(), richting=None, vlokken=()):
             if finite(r):
                 d.uit.append(f'<path d="M0,-10 L6.5,7 L0,3.2 L-6.5,7 Z" fill="{kleur}" transform="translate({mid(k) - 24:.1f} {by - 6}) rotate({(r + 180) % 360:.0f})"/>')
             d.tekst(mid(k) + (10 if finite(r) else 0), by, f'{STREEK[round(r / 45) % 8] if finite(r) else "wind"} {kracht}', 18, kleur if kracht >= 6 else INKT, 700, 'middle')
-        by += 33
+        by += 27
     stoot = max((u[G] for _, u in rij[1:] if finite(u[G])), default=0)
-    if beste:
-        d.tekst(7, by, 'Beste moment buiten', 17, INKT, 700)
     if stoot >= 50:
-        d.tekst(BREED - 7 if beste else 7, by, f'windstoten tot {5 * heel(stoot / 5)} km/u', 16, ZACHT, 400, 'end' if beste else 'start')
-    einde = by + 12
-    if beste:
-        for k, moment in enumerate(beste):
-            if not moment:
-                d.tekst(mid(k), by + 30, 'geen' if moment is None else '–', 17, ZACHT, 400, 'middle')
-                continue
-            a, b, soort = moment
-            droog = soort == 'droog'
-            d.uit.append(f'<rect x="{k * kol + 6:.1f}" y="{by + 9}" width="{kol - 12:.1f}" height="31" rx="15.5" fill="{GROEN if droog else "#ffffff"}" stroke="{GROEN}" stroke-width="2"/>')
-            d.tekst(mid(k), by + 30.5, f'{a}–{b}', 18, '#ffffff' if droog else GROEN, 700, 'middle')
-        einde = by + 51
+        d.tekst(BREED / 2, by, f'windstoten tot {5 * heel(stoot / 5)} km/u', 16, ZACHT, 400, 'middle')
+        by += 27
+    einde = by - 12
     return f'<svg width="{BREED}" height="{einde}" viewBox="0 0 {BREED} {einde}">{"".join(d.uit)}</svg>'
 
 
@@ -184,10 +172,10 @@ def vlokuren(manifest, rij):
     return uit
 
 
-def pagina(rij, beste=(), richting=None, vlokken=()):
+def pagina(rij, richting=None, vlokken=()):
     return (f'<!doctype html><html lang="nl"><meta charset="utf-8"><style>*{{box-sizing:border-box}}body{{margin:0;background:#eee9e1;font-family:"Liberation Sans",Arial,Helvetica,sans-serif;color:{INKT}}}'
             f'#p{{width:{BREED}px;background:#ffffff}}svg{{display:block;font-family:inherit}}</style>'
-            f'<div id="p">{teken(rij, beste, richting, vlokken)}</div></html>')
+            f'<div id="p">{teken(rij, richting, vlokken)}</div></html>')
 
 
 async def maak_dagbeeld(uit, manifest, executable_path=None):
@@ -201,13 +189,13 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
         browser = await p.chromium.launch(**({'executable_path': executable_path} if executable_path else {}))
         try:
             page = await browser.new_page(viewport={'width': BREED, 'height': 700}, device_scale_factor=2, java_script_enabled=False)
-            for n, (rij, beste) in reeksen.items():
+            for n, rij in reeksen.items():
                 try:
                     vlokken = vlokuren(manifest, rij)
                 except Exception as fout:
                     vlokken = set()
                     print(f'::warning::Sneeuwuren in de grafiek overgeslagen: {type(fout).__name__}: {fout}', flush=True)
-                await page.set_content(pagina(rij, beste, manifest.get('windrichting'), vlokken), wait_until='load', timeout=6000)
+                await page.set_content(pagina(rij, manifest.get('windrichting'), vlokken), wait_until='load', timeout=6000)
                 paars[n] = any(i in vlokken and finite(rij[i][1][K]) and rij[i][1][K] >= 10 for i in range(1, len(rij)))
                 beelden[n] = await page.locator('#p').screenshot(type='png', animations='disabled', timeout=8000)
                 if len(beelden[n]) < 15000:
@@ -217,5 +205,5 @@ async def maak_dagbeeld(uit, manifest, executable_path=None):
     for n, beeld in beelden.items():
         (Path(uit) / f'dag{n}.png').write_bytes(beeld)
         print(f'Grafiek {n} uur: {len(beeld)} bytes', flush=True)
-    return {**manifest, 'uurgrafiek': {str(n): {'van': r[0][0][0].isoformat(), 'beste': r[1], 'sneeuw': paars.get(n, False)} for n, r in reeksen.items()},
+    return {**manifest, 'uurgrafiek': {str(n): {'van': r[0][0].isoformat(), 'sneeuw': paars.get(n, False)} for n, r in reeksen.items()},
             'assets': {**manifest.get('assets', {}), **{f'dag{n}': f'dag{n}.png' for n in beelden}}}
