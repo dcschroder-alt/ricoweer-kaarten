@@ -65,11 +65,12 @@ def vloeiend(xs, ys, keer=4):
 STREEK = ('N', 'NO', 'O', 'ZO', 'Z', 'ZW', 'W', 'NW')
 
 
-def teken(rij, richting=None, vlokken=()):
-    """Het verloop per uur. De kolommen vallen onder de dagkaartjes; wat daar al staat, staat hier niet nog eens."""
+def teken(rij, richting=None, vlokken=(), breed=BREED, tussen=0):
+    """Het verloop per uur. De kolommen vallen onder de dagkaartjes; wat daar al staat, staat hier niet nog eens.
+    Met tussen > 0 komt er ruimte onder de dagnamen en stopt de tekening na de zon (voor het Facebookplaatje)."""
     n = len(rij) - 1
-    d, dagen, stap = Doek(list(range(n))), n // 24, BREED / n
-    kol = BREED / dagen
+    d, dagen, stap = Doek(list(range(n))), n // 24, breed / n
+    kol = breed / dagen
     x, mid = (lambda i: i * stap), (lambda i: (i + .5) * kol)
     RAND_W = ' stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke"'
     TOP, ONDER, HOOG, ZON = 36, 232, 40, 13
@@ -85,7 +86,7 @@ def teken(rij, richting=None, vlokken=()):
             van = None
     for k in range(dagen):
         t = rij[24 * k][0]
-        d.tekst(mid(k), 25, f'{KORT[t.weekday()]} {t.day}', 20, INKT, 700, 'middle')
+        d.tekst(mid(k), 25 - tussen, f'{KORT[t.weekday()]} {t.day}', 20, INKT, 700, 'middle')
         if k:
             d.uit.append(f'<line x1="{k * kol:.1f}" x2="{k * kol:.1f}" y1="{TOP}" y2="{vlak}" stroke="#b4c0cc" stroke-width="1.3"/>')
     # Temperatuur: lijn met een zacht gekleurd vlak eronder.
@@ -95,24 +96,24 @@ def teken(rij, richting=None, vlokken=()):
     y = lambda v: 114 - (v - hart) / span * 50
     for g in range(-30, 45, 10 if span > 14 else 5):
         if hart - span * .62 <= g <= hart + span * .62:
-            d.uit.append(f'<line x1="0" x2="{BREED}" y1="{y(g):.1f}" y2="{y(g):.1f}" stroke="{"#2f6fb5" if g == 0 else "#aab6c1"}" stroke-width="1" stroke-dasharray="3 4"/>')
+            d.uit.append(f'<line x1="0" x2="{breed}" y1="{y(g):.1f}" y2="{y(g):.1f}" stroke="{"#2f6fb5" if g == 0 else "#aab6c1"}" stroke-width="1" stroke-dasharray="3 4"/>')
     ys = [y(v) for v in temps]
     lijn, glad = vloeiend([x(i) for i in range(n + 1)], ys), ys
     for _ in range(4):
         glad = [glad[0]] + [(glad[i - 1] + 2 * glad[i] + glad[i + 1]) / 4 for i in range(1, n)] + [glad[-1]]
     d.uit.append(f'{tempverloop(y)}<linearGradient id="tv" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
-                 f'<mask id="tm"><rect x="0" y="60" width="{BREED}" height="94" fill="url(#tv)"/></mask>'
-                 f'<path d="{lijn} L{BREED},154 L0,154 Z" fill="url(#tl)" mask="url(#tm)"/>'
+                 f'<mask id="tm"><rect x="0" y="60" width="{breed}" height="94" fill="url(#tv)"/></mask>'
+                 f'<path d="{lijn} L{breed},154 L0,154 Z" fill="url(#tl)" mask="url(#tm)"/>'
                  f'<path d="{lijn}" fill="none" stroke="url(#tl)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>')
     for g in range(-30, 45, 10 if span > 14 else 5):
         if hart - span * .62 <= g <= hart + span * .62:
-            d.tekst(BREED - 6, y(g) + 5, f'{g}°', 15, ZACHT, 400, 'end', RAND_W)
+            d.tekst(breed - 6, y(g) + 5, f'{g}°', 15, ZACHT, 400, 'end', RAND_W)
     # Alleen het zachtste en het koudste moment van de hele periode.
     if heel(hi) - heel(lo) >= 2:
         for v, kleur, onder in ((hi, ROOD, 0), (lo, '#126b9e', 1)):
             i = temps.index(v)
-            d.uit.append(f'<circle cx="{min(max(x(i), 7), BREED - 7):.1f}" cy="{glad[i]:.1f}" r="5.5" fill="{kleur}" stroke="#ffffff" stroke-width="2.5"/>')
-            d.tekst(min(max(x(i), 22), BREED - 48), glad[i] + (25 if onder and x(i) > 170 else -12), f'{heel(v)}°', 20, kleur, 700, 'middle', RAND_W)
+            d.uit.append(f'<circle cx="{min(max(x(i), 7), breed - 7):.1f}" cy="{glad[i]:.1f}" r="5.5" fill="{kleur}" stroke="#ffffff" stroke-width="2.5"/>')
+            d.tekst(min(max(x(i), 22), breed - 48), glad[i] + (25 if onder and x(i) > 170 else -12), f'{heel(v)}°', 20, kleur, 700, 'middle', RAND_W)
     kop = lambda yy, t: d.tekst(7, yy, t, 17, INKT, 700, 'start', RAND_W)
     kop(55, 'Temperatuur')
     # Kans op neerslag; hoort bij het uur vóór het tijdstip. Paars: koud genoeg voor vlokken.
@@ -122,7 +123,7 @@ def teken(rij, richting=None, vlokken=()):
     for i, k in enumerate(kansen):
         if k >= 3:
             d.rect(x(i) + .25, ONDER - HOOG * k / 100, stap - .5, HOOG * k / 100, 'url(#sg)' if i + 1 in vlokken else 'url(#rg)', 1.2)
-    d.uit.append(f'<line x1="0" x2="{BREED}" y1="{ONDER}" y2="{ONDER}" stroke="#b9c4cd"/>')
+    d.uit.append(f'<line x1="0" x2="{breed}" y1="{ONDER}" y2="{ONDER}" stroke="#b9c4cd"/>')
     kop(167, 'Kans op neerslag')
     for a in range(0, n, 24):
         k = max(kansen[a:a + 24])
@@ -135,10 +136,12 @@ def teken(rij, richting=None, vlokken=()):
             d.tekst(m, ONDER - HOOG * k / 100 - 6, f'{5 * heel(k / 5)}%', 17, '#1b5f8f', 700, 'middle', RAND_W)
     # Zon als strook, met het aantal uren eronder.
     zon = [rij[i + 1][1][Z] if finite(rij[i + 1][1][Z]) else 0 for i in range(n)]
-    d.rect(0, vlak - ZON, BREED, ZON, '#dfe4ea')
+    d.rect(0, vlak - ZON, breed, ZON, '#dfe4ea')
     for i, z in enumerate(zon):
         if z >= .05:
             d.uit.append(f'<rect x="{x(i):.1f}" y="{vlak - ZON}" width="{stap + .2:.1f}" height="{ZON}" fill="{GEEL}" fill-opacity="{.3 + .7 * min(1, z):.2f}"/>')
+    if tussen:
+        return f'<g transform="translate(0 {tussen})">{"".join(d.uit)}</g>'
     for k in range(dagen):
         u = heel(sum(zon[24 * k:24 * k + 24]))
         d.tekst(mid(k), vlak + 21, f'{u} uur zon' if u else 'geen zon', 16, '#8a5a00' if u else ZACHT, 700 if u else 400, 'middle')
@@ -155,10 +158,10 @@ def teken(rij, richting=None, vlokken=()):
         by += 27
     stoot = max((u[G] for _, u in rij[1:] if finite(u[G])), default=0)
     if stoot >= 50:
-        d.tekst(BREED / 2, by, f'windstoten tot {5 * heel(stoot / 5)} km/u', 16, ZACHT, 400, 'middle')
+        d.tekst(breed / 2, by, f'windstoten tot {5 * heel(stoot / 5)} km/u', 16, ZACHT, 400, 'middle')
         by += 27
     einde = by - 12
-    return f'<svg width="{BREED}" height="{einde}" viewBox="0 0 {BREED} {einde}">{"".join(d.uit)}</svg>'
+    return f'<svg width="{breed}" height="{einde}" viewBox="0 0 {breed} {einde}">{"".join(d.uit)}</svg>'
 
 
 def vlokuren(manifest, rij):

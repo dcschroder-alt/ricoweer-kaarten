@@ -352,6 +352,19 @@ async def main():
     except Exception as exc:
         warn('Uurgrafieken niet gemaakt',exc)
     try:
+        # Deelplaatje voor Facebook; zonder plaatje verschijnt de knop niet.
+        from facebook import maak_facebook
+        from cijfers import gelijk,in_het_kort
+        try:
+            tekst=in_het_kort(gelijk(manifest),data) if data else ''
+        except Exception:
+            tekst=''
+        nieuw=await asyncio.wait_for(maak_facebook(out,manifest,tekst),timeout=30)
+        write_json(out/'weerbericht.json',nieuw)
+        manifest.update(nieuw)
+    except Exception as exc:
+        warn('Facebookplaatje niet gemaakt',exc)
+    try:
         # Tekening bovenaan de pagina; zonder uren begint de pagina gewoon met de tekst.
         from weerbeeld import maak_weerbeeld
         manifest['mistdagen']=[x['date'] for x in ((data or {}).get('localDetails') or {}).get('dagen') or [] if isinstance(x,dict) and x.get('mist') is True]
