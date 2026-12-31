@@ -31,7 +31,7 @@ def render(rows):
     def label(r):
         d=date.fromisoformat(r['date']); return f'{days[d.weekday()]} {d.day} {months[d.month-1]}'
     def num(v): return f'{v:.1f}'.replace('.',',')
-    names={'ecmwf_ifs025_ensemble':'ECMWF ENS','ncep_gefs025':'GFS GEFS'}
+    names={'ecmwf_ifs025_ensemble':'ECMWF ENS','ncep_gefs025':'GFS GEFS','ncep_gefs_seamless':'GFS GEFS'}
     colors=['#dce2e9','#ffec99','#fbbf24','#c77b00']
     out=['<section id="zonpluim"><h2>Zonneschijn Randstad</h2><p>Gelijk gewicht per beschikbaar model. Modelrun onbekend. In de winter zijn de dagen korter; de kansdrempels blijven gelijk.</p>']
     out.append('<label>Termijn <select id="zontermijn" onchange="document.querySelectorAll(\'#zonpluim .zonvariant\').forEach(el=>el.hidden=el.dataset.n!==this.value)">'+''.join(f'<option value="{n}"'+(' selected' if n==15 else '')+f'>{n} dagen</option>' for n in (5,6,7,10,15))+'</select></label>')

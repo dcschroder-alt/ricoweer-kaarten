@@ -806,7 +806,8 @@ async def make_images() -> None:
     {name:'Randstad-west',lat:52.02,lon:4.71},
     {name:'Utrecht/Flevoland',lat:52.10,lon:5.18}
   ];
-  const models = ['ecmwf_ifs025_ensemble','ncep_gefs025'];
+  // seamless: GFS tot dag 10 fijnmazig en daarna de versie die verder gaat; de gewone stopt na 10 dagen.
+  const models = ['ecmwf_ifs025_ensemble','ncep_gefs_seamless'];
   const fetchedAt=Date.now();
   const baseVars = ['temperature_2m','precipitation','snowfall'];
   const vars = [...baseVars,'sunshine_duration'];
@@ -1090,7 +1091,7 @@ async def make_images() -> None:
     }).filter(Boolean);
     return stats.length?stats[0].map((_,i)=>stats.reduce((s,a)=>s+a[i],0)/stats.length):null;
   };
-  const modelName=model=>model==='ecmwf_ifs025_ensemble'?'ECMWF ENS':model==='ncep_gefs025'?'GFS GEFS':model;
+  const modelName=model=>model==='ecmwf_ifs025_ensemble'?'ECMWF ENS':model.startsWith('ncep_gefs')?'GFS GEFS':model;
   const sunModels=available.filter(m=>dates.some(d=>(m.days[d]?.sun||[]).length>=5));
   const sunChanceModels=available.filter(m=>dates.some(d=>(m.days[d]?.sunPercent||[]).length>=5));
   const sunThresholds=[40,60,80];
