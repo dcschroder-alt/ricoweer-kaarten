@@ -4,6 +4,7 @@ manifest['uren'] = {'2026-12-27T13:00': [temp, neerslag, kans, zon, wind, windst
 Neerslag, zon en windstoten horen bij het uur vóór het tijdstip. Per dag worden
 de uren geschaald naar de gezamenlijke dagcijfers, zodat alles bij elkaar past.
 """
+import re
 from datetime import date, datetime, timedelta
 
 from cijfers import daglengte, finite, heel, holiday, naam, valid
@@ -70,45 +71,67 @@ def is_nat(s):
     return s['rain'] >= .3 and (s['kans'] is None or s['kans'] >= 30)
 
 
-def _nachtkou(t, zelfde=False):
+def _nachtkou(t, kies, gelijk=False):
+    """De nachttemperatuur: (vervolg na 'In de nacht ...', losse zin), met afwisseling per dag."""
     g = heel(t)
     if g <= -1:
-        return f'vriest het {"licht" if g > -5 else "matig" if g > -10 else "streng"}, rond {g} graden'
+        z = f'vriest het {"licht" if g > -5 else "matig" if g > -10 else "streng"}, rond {g} graden'
+        return z, 'Het ' + z.replace(' het', '', 1) + '.'
     if g == 0:
-        return 'daalt de temperatuur tot rond het vriespunt'
-    return f'koelt het nauwelijks af, tot rond {g} graden' if zelfde else f'koelt het af naar ongeveer {g} graden'
+        return 'daalt de temperatuur tot rond het vriespunt', 'De temperatuur daalt tot rond het vriespunt.'
+    if gelijk:
+        return f'blijft het rond {g} graden', f'Het blijft rond {g} graden.'
+    return kies('kou', ((f'koelt het af naar ongeveer {g} graden', f'Het koelt af naar ongeveer {g} graden.'),
+                        (f'ligt het minimum rond {g} graden', f'Het minimum ligt rond {g} graden.'),
+                        (f'daalt de temperatuur tot ongeveer {g} graden', f'De temperatuur daalt tot ongeveer {g} graden.')))
 
 
-def avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
+def avond_nacht(*args, **kw):
+    """Avond- en nachtzinnen, met '1 graad' en rond of onder het vriespunt 'neerslag' in plaats van regen."""
+    uit = _avond_nacht(*args, **kw)
+    if re.search(r'vriest het|Het vriest|vriespunt', uit):
+        uit = uit.replace('regent het van tijd tot tijd', 'valt er van tijd tot tijd neerslag').replace('af en toe regen', 'af en toe neerslag').replace('nog regen', 'nog neerslag')
+    return re.sub(r'((?:rond|ongeveer) -?1) graden', r'\1 graad', uit)
+
+
+def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
     """Eén of twee zinnen over de avond en de nacht na dag d. Leeg zonder uren."""
     av = deel(uren, d, vanaf, 24) if vanaf < 23 else None
     na = deel(uren, d, 24, 32 if d.month in (10, 11, 12, 1, 2, 3) else 31)
     if not na:
         return ''
     nacht = 'Vannacht' if nu else f'In de nacht naar {naam(d + timedelta(days=1), vandaag)}'
-    kou = _nachtkou(na['lo'], bool(av) and av['hi'] - na['lo'] < 2)
+    # 'Blijft rond' alleen als het echt gelijk blijft: overdag niet meer dan een graad warmer.
+    dag = av if nu else deel(uren, d, 12, 24)
+    kou, los = _nachtkou(na['lo'], kies, bool(dag) and heel(dag['hi']) - heel(na['lo']) <= 1)
     nn = is_nat(na)
-    uit = ''
-    if av:
-        an = is_nat(av)
-        wie = 'Vanavond' if nu else "'s Avonds"
-        if an:
-            uit = f'{wie} ' + ('regent het van tijd tot tijd. ' if av['rain'] >= 2 else kies('avn', ('kan er een bui vallen. ', 'is een bui mogelijk. ')))
-        elif not nn and not dag_nat:
-            # Hele etmaal droog: in één zin.
-            if nu:
-                return f'Vanavond en vannacht blijft het droog. {nacht} {kou}.'
-            return kies('avd', ('De avond en nacht verlopen droog. ', 'Ook in de avond en nacht blijft het droog. ')) + f'{nacht} {kou}.'
+    wit = ', mogelijk ook met sneeuw' if sneeuw >= 40 and na['lo'] <= 1.5 else ''
+    if not av:
+        return f'{nacht} {kou}.' + ((' Er valt dan af en toe regen' if na['rain'] >= 2 else ' Er kan dan een bui vallen') + wit + '.' if nn else '')
+    an = is_nat(av)
+    if an and nn:
+        # Avond en nacht allebei nat: samen in een zin.
+        wie = 'Vanavond en vannacht' if nu else kies('avw', ("'s Avonds en in de nacht", 'Ook in de avond en nacht'))
+        if av['rain'] >= 2 and na['rain'] >= 2:
+            uit = f'{wie} regent het van tijd tot tijd'
+        elif av['rain'] >= 2:
+            uit = f'{wie} valt er nog regen, later wordt het minder'
+        elif na['rain'] >= 2:
+            uit = f'{wie} valt er af en toe regen, vooral in de nacht'
         else:
-            uit = f'{wie} ' + ('is het droog. ' if nu or not dag_nat else kies('avo', ('is het overwegend droog. ', 'wordt het droger. ')))
-    uit += f'{nacht} {kou}'
-    if nn:
-        wit = sneeuw >= 40 and na['lo'] <= 1.5
-        ook = bool(av) and is_nat(av)
-        uit += (('. Ook dan valt er af en toe regen' if ook else '. Er valt dan af en toe regen') if na['rain'] >= 2 else '. Ook dan kan er een bui vallen' if ook else '. Er kan dan een bui vallen') + (', mogelijk ook met sneeuw' if wit else '')
-    elif av and is_nat(av):
-        uit += ' en wordt het droog' if na['lo'] >= .5 else '. Het wordt dan droog'
-    return uit + '.'
+            uit = f'{wie} ' + kies('avn', ('kan er een bui vallen', 'is een bui mogelijk'))
+        return uit + wit + '. ' + los
+    if not an and not nn and not dag_nat:
+        # Hele etmaal droog: in één zin.
+        if nu:
+            return f'Vanavond en vannacht blijft het droog. {los}'
+        return kies('avd', ('De avond en nacht verlopen droog. ', 'Ook in de avond en nacht blijft het droog. ')) + los
+    wie = 'Vanavond' if nu else "'s Avonds"
+    if an:
+        uit = f'{wie} ' + ('regent het van tijd tot tijd. ' if av['rain'] >= 2 else kies('avn', ('kan er een bui vallen. ', 'is een bui mogelijk. ')))
+        return uit + f'{nacht} {kou}' + (' en wordt het droog.' if heel(na['lo']) >= 1 else '. Het wordt dan droog.')
+    uit = f'{wie} ' + ('is het droog. ' if nu or not dag_nat else kies('avo', ('is het overwegend droog. ', 'wordt het droger. '))) + f'{nacht} {kou}'
+    return uit + (('. Er valt dan af en toe regen' if na['rain'] >= 2 else '. Er kan dan een bui vallen') + wit if nn else '') + '.'
 
 
 def buiten_overdag(uren, d):

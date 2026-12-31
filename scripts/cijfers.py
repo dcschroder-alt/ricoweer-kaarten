@@ -158,6 +158,8 @@ class Schrijver:
             if deel:
                 return zin + f'. Overdag is het meestal droog; de neerslag valt vooral {"in de avond" if deel == "avond" else "in de nacht en vroege ochtend"}, samen {hoeveel}.'
         if sneeuw:
+            if s >= 2:
+                return zin + f'. Er trekken buien over, samen {hoeveel}, mogelijk ook met {vlok}.'
             return zin + f'. Er valt af en toe neerslag, samen {hoeveel}. Daarbij is ook {vlok} mogelijk.'
         if hagel:
             return zin + f'. Er trekken buien over, samen {hoeveel}. Daarbij is kans op hagel{klap}.'
