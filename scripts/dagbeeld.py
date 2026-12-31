@@ -168,9 +168,11 @@ def vlokuren(manifest, rij):
     """Nummers van de uren waarin neerslag als (natte) sneeuw kan vallen."""
     from nacht import Nacht
     n, kansen, uit = Nacht(manifest), (manifest.get('kansen') or {}).get('sneeuw') or {}, set()
+    # Alleen op dagen die ook een sneeuwsymbool krijgen.
+    koel = {r['d'] for r in valid(gelijk(manifest).get('days', [])) if r['max'] < 6.5}
     for i, (t, _) in enumerate(rij):
         u = n.uur(t)
-        if (kansen.get(t.date().isoformat()) or 0) >= 40 and u and finite(u['dauw']) and u['t'] - (u['t'] - u['dauw']) / 3 <= 2.5:
+        if t.date() in koel and (kansen.get(t.date().isoformat()) or 0) >= 40 and u and finite(u['dauw']) and u['t'] - (u['t'] - u['dauw']) / 3 <= 2.5:
             uit.add(i)
     return uit
 

@@ -69,9 +69,10 @@ def symboolcode(rij, d, sneeuw=None, onweer=None, mist=False):
     """Naam van het eigen weersymbool. sneeuw is een kans in procenten, onweer een deel van de dag (0-1)."""
     s, n, koud = lucht(rij, d), nat(rij), rij['max']
     if n:
-        if finite(sneeuw) and sneeuw >= 50 and koud < 6:
+        if finite(sneeuw) and sneeuw >= 50 and koud < 6.5:
             return 'nattesneeuw' if koud >= 3 else 'sneeuwbui' if s >= 2 else 'sneeuw'
-        if finite(sneeuw) and sneeuw >= 35 and koud < 5:
+        # Vanaf 40% kleuren ook de balkjes in de grafiek paars; dan hoort er een vlok bij.
+        if finite(sneeuw) and (sneeuw >= 40 and koud < 6.5 or sneeuw >= 35 and koud < 5):
             return 'nattesneeuw'
         if finite(onweer) and onweer >= .15:
             return 'onweer'
