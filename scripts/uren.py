@@ -100,7 +100,8 @@ def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
     na = deel(uren, d, 24, 32 if d.month in (10, 11, 12, 1, 2, 3) else 31)
     if not na:
         return ''
-    nacht = 'Vannacht' if nu else f'In de nacht naar {naam(d + timedelta(days=1), vandaag)}'
+    heden = d == vandaag and not nu      # overdag geschreven: 'vanavond en de komende nacht'
+    nacht = 'Vannacht' if nu else 'De komende nacht' if heden else f'In de nacht naar {naam(d + timedelta(days=1), vandaag)}'
     # 'Blijft rond' alleen als het echt gelijk blijft: overdag niet meer dan een graad warmer.
     dag = av if nu else deel(uren, d, 12, 24)
     kou, los = _nachtkou(na['lo'], kies, bool(dag) and heel(dag['hi']) - heel(na['lo']) <= 1)
@@ -111,7 +112,7 @@ def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
     an = is_nat(av)
     if an and nn:
         # Avond en nacht allebei nat: samen in een zin.
-        wie = 'Vanavond en vannacht' if nu else kies('avw', ("'s Avonds en in de nacht", 'Ook in de avond en nacht'))
+        wie = 'Vanavond en vannacht' if nu else 'Vanavond en de komende nacht' if heden else kies('avw', ("'s Avonds en in de nacht", 'Ook in de avond en nacht'))
         if av['rain'] >= 2 and na['rain'] >= 2:
             uit = f'{wie} regent het van tijd tot tijd'
         elif av['rain'] >= 2:
@@ -125,8 +126,10 @@ def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
         # Hele etmaal droog: in één zin.
         if nu:
             return f'Vanavond en vannacht blijft het droog. {los}'
+        if heden:
+            return f'Vanavond en de komende nacht blijft het droog. {los}'
         return kies('avd', ('De avond en nacht verlopen droog. ', 'Ook in de avond en nacht blijft het droog. ')) + los
-    wie = 'Vanavond' if nu else "'s Avonds"
+    wie = 'Vanavond' if nu or heden else "'s Avonds"
     if an:
         uit = f'{wie} ' + ('regent het van tijd tot tijd. ' if av['rain'] >= 2 else kies('avn', ('kan er een bui vallen. ', 'is een bui mogelijk. ')))
         return uit + f'{nacht} {kou}' + (' en wordt het droog.' if heel(na['lo']) >= 1 else '. Het wordt dan droog.')

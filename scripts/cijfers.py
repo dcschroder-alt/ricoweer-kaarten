@@ -101,7 +101,7 @@ def symboolcode(rij, d, sneeuw=None, onweer=None, mist=False):
         if regen >= 10 and s < 2:
             return 'hevig'
         zon = s >= (2 if n == 3 else 1)
-        if n == 1:
+        if regen < 1.5:   # wat als 1 mm in de tabel staat, krijgt minder druppels
             return 'buitje' if zon else 'lichteregen'
         return 'buien' if zon else 'regen'
     if mist and s <= 1:
@@ -160,6 +160,17 @@ class Schrijver:
         return v if finite(v) else 0
 
     def weer(self, r, d):
+        zin = self._weer(r, d)
+        # Valt er overdag ook wat, maar het meeste erbuiten, dan hoort dat erbij.
+        if self.uren and nat(r) >= 2 and r.get('overdag', r['rain']) < r['rain'] and 'valt vooral' not in zin:
+            from uren import deel
+            a, c = deel(self.uren, d, 0, 6), deel(self.uren, d, 18, 24)
+            if a and c:
+                a, c = a['rain'], c['rain']
+                zin += ' Het meeste valt in de ' + ('nacht en vroege ochtend' if a >= 2 * c else 'avond' if c >= 2 * a else 'avond en nacht') + '.'
+        return zin
+
+    def _weer(self, r, d):
         s, n = lucht(r, d), nat(r)
         zin = self.kies(f'l{s}', LUCHT[s])
         sneeuw = self.kans('sneeuw', d) >= 40
