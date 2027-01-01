@@ -28,8 +28,26 @@ def tabel(rijen, ruimte=4):
             + ''.join('<tr>' + ''.join(r) + '</tr>' for r in rijen) + '</tbody></table></figure>')
 
 
-def cel(inhoud, breedte, tekst=13, vulling='8px 2px'):
-    return (f'<td style="width:{breedte}%;padding:{vulling};text-align:center;vertical-align:top;background:#ffffff;'
+# Dezelfde temperatuurkleuren als op de weerkaart (RICO_TEMP_STOPS in de app).
+TEMPKLEUR = [(-15, '#5b3b9b'), (-5, '#8d78d6'), (0, '#6fa8e8'), (5, '#86d3e6'), (8, '#8edcc2'), (11, '#9fdc8a'), (14, '#dbe36c'),
+             (18, '#f8cf55'), (23, '#f79c45'), (28, '#e8603f'), (34, '#b52a45')]
+
+
+def tint(t, dek=.26):
+    """Zachte achtergrond bij temperatuur t: de kaartkleur, gemengd met wit."""
+    if not isinstance(t, (int, float)) or t != t:
+        return '#ffffff'
+    rgb = lambda h: [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+    st = TEMPKLEUR
+    t = min(max(t, st[0][0]), st[-1][0])
+    i = next((k for k in range(1, len(st)) if t <= st[k][0]), len(st) - 1)
+    (a, ka), (b, kb) = st[i - 1], st[i]
+    f = (t - a) / (b - a)
+    return '#' + ''.join(f'{round(255 + ((x + (y - x) * f) - 255) * dek):02x}' for x, y in zip(rgb(ka), rgb(kb)))
+
+
+def cel(inhoud, breedte, tekst=13, vulling='8px 2px', kleur='#ffffff'):
+    return (f'<td style="width:{breedte}%;padding:{vulling};text-align:center;vertical-align:top;background:{kleur};'
             f'border:1px solid {RAND};border-radius:8px;color:{INKT};font-size:{tekst}px;line-height:1.35">{inhoud}</td>')
 
 
@@ -81,9 +99,9 @@ def dagstrook(manifest, data=None):
             f'<strong>{KORT[d.weekday()]} {d.day}</strong>{onder}<br>{weersymbool(r, manifest, extra, 34 if smal else 44)}'
             f'<strong style="font-size:{19 if smal else 22}px;color:{ROOD}">{heel(r["max"])}°</strong><br>'
             f'<strong style="font-size:{15 if smal else 16}px;color:{BLAUW}">{heel(r["min"])}°</strong><br>'
-            f'<span style="font-size:{11 if smal else 12}px">{escape(nat)}</span>{nachtregel(manifest, nachten, d)}', 100 // len(rijen), 12 if smal else 13, '7px 0' if smal else '8px 2px'))
+            f'<span style="font-size:{11 if smal else 12}px">{escape(nat)}</span>{nachtregel(manifest, nachten, d)}', 100 // len(rijen), 12 if smal else 13, '7px 0' if smal else '8px 2px', tint(r['max'])))
     uit = tabel([cellen], 2 if smal else 4)
-    return uit + klein('Rood is het maximum, blauw het minimum.' + (' Onderaan staat de nacht na die dag, met de maan zoals hij er dan uitziet.' if '>nacht<' in uit else ''))
+    return uit + klein('Rood is het maximum, blauw het minimum. De achtergrond kleurt mee met de temperatuur, net als op de weerkaart.' + (' Onderaan staat de nacht na die dag, met de maan zoals hij er dan uitziet.' if '>nacht<' in uit else ''))
 
 
 DAGWOORD = r'(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)'
@@ -95,7 +113,11 @@ def dagen_in(aanhef, rijen, vandaag):
     """De dagen die een alinea in de aanhef noemt."""
     from cijfers import naam
     woorden = [x.strip().lower() for x in re.split(r',| en ', aanhef)]
-    return [r for r in rijen if naam(r['d'], vandaag).lower() in woorden]
+    gevonden = {}
+    for r in rijen:
+        # Alleen de eerste: anders hoort ook zaterdag over een week bij 'zaterdag'.
+        gevonden.setdefault(naam(r['d'], vandaag).lower(), r)
+    return [r for n, r in gevonden.items() if n in woorden]
 
 
 def dagkaarten(titel, alineas, manifest, data=None):
@@ -128,9 +150,10 @@ def dagkaarten(titel, alineas, manifest, data=None):
             links = nachtregel(manifest, _nachten(manifest), vandaag).split('</span><br>')[-1].replace('width="28" height="28"', 'width="46" height="46"').replace('28px', '46px')
         else:
             links = ''
+        achter = tint(sum(r['max'] for r in dagen[:2]) / len(dagen[:2])) if dagen else '#e3e8f5' if links else '#ffffff'
         tekst = AANHEF.sub(r'<strong>\1</strong>', escape(a), count=1)
         kaarten_.append([
-            f'<td style="width:72px;padding:12px 0 12px 6px;text-align:center;vertical-align:top;background:#ffffff;border:{rand};border-right:0;border-radius:8px 0 0 8px;line-height:1.35">{links}</td>',
+            f'<td style="width:72px;padding:12px 0 12px 6px;text-align:center;vertical-align:top;background:{achter};border:{rand};border-right:0;border-radius:8px 0 0 8px;line-height:1.35">{links}</td>',
             f'<td style="padding:12px 14px 12px 10px;text-align:left;vertical-align:top;background:#ffffff;border:{rand};border-left:0;border-radius:0 8px 8px 0;color:{INKT};font-size:16px;line-height:1.6">{tekst}</td>'])
     blok = tabel(kaarten_).replace('border-spacing:4px', 'border-spacing:0 8px')
     return f'<h2>{escape(titel)}</h2>' + blok
@@ -238,7 +261,7 @@ def vannacht(manifest):
     for x in v['delen']:
         code = x['code']
         plaatje = nachtplaatje(manifest, code, v['dag'], 48, '4px auto', x['maan']) if x['donker'] else nachtplaatje({'symbolen': {code: (manifest.get('symbolen') or {}).get(code)}}, code, v['dag'], 48, '4px auto')
-        delen.append(cel(f'<strong>{x["naam"]}</strong><br><span style="font-size:12px;color:{ZACHT}">rond {x["om"]}</span><br>{plaatje}<br><strong style="font-size:22px;color:{ROOD if x["t"] >= 0 else BLAUW}">{heel(x["t"])}°</strong>', 100 // len(v['delen']), 15))
+        delen.append(cel(f'<strong>{x["naam"]}</strong><br><span style="font-size:12px;color:{ZACHT}">rond {x["om"]}</span><br>{plaatje}<br><strong style="font-size:22px;color:{ROOD if x["t"] >= 0 else BLAUW}">{heel(x["t"])}°</strong>', 100 // len(v['delen']), 15, kleur='#e3e8f5' if x['donker'] else tint(x['t'])))
     zin = ' '.join([v['koel'], *v['zinnen']])
     return (f'<h2>Vannacht</h2>{tabel([delen])}<p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid #2d4a7c;border-radius:8px;padding:10px 12px;line-height:1.55;color:{INKT}">'
             f'🌡️ {zin}' + (f'<br>{escape(v["regel"])}' if v['regel'] else '') + f'<br>🌙 {escape(maanzin(v["dag"]))}</p>')

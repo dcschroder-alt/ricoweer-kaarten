@@ -53,17 +53,17 @@ def verschillen(k, b, maand):
 
 
 def zin(manifest):
-    """Hooguit twee dagen, vanaf vandaag (na 15 uur vanaf morgen). Leeg als het weinig scheelt."""
+    """Hooguit twee zinnen, vanaf vandaag (na 15 uur vanaf morgen). Leeg als het weinig scheelt."""
     nu, rij, uit = datetime.fromisoformat(manifest['publishedAt']).replace(tzinfo=None), manifest.get('kust') or {}, []
     for i in range(1 if nu.hour >= 15 else 0, 4):
         d = nu.date() + timedelta(days=i)
         v = rij.get(d.isoformat())
         delen = verschillen(v['kust'], v['binnen'], d.month) if v else []
-        if delen and uit and uit[-1][1] == delen and len(uit[-1][0]) < 2:
-            uit[-1][0].append(naam(d, nu.date()))      # twee dagen met hetzelfde verschil in één zin
+        if delen and uit and uit[-1][1] == delen:
+            uit[-1][0].append(naam(d, nu.date()))      # dagen met hetzelfde verschil in één zin
         elif delen and len(uit) < 2:
             uit.append(([naam(d, nu.date())], delen))
-    return ' '.join(f'{hoofd(" en ".join(n))} {z[0] if len(z) == 1 else ", ".join(z[:-1]) + " en " + z[-1]}.' for n, z in uit)
+    return ' '.join(f'{hoofd(" en ".join([", ".join(n[:-1]), n[-1]] if n[:-1] else n))} {z[0] if len(z) == 1 else ", ".join(z[:-1]) + " en " + z[-1]}.' for n, z in uit)
 
 
 def maak(manifest):
