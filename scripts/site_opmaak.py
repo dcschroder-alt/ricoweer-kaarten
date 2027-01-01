@@ -280,6 +280,20 @@ def sterren(manifest):
                    + klein('De dag is de avond waarop de nacht begint. Het plaatje laat zien hoe de maan er dan uitziet.' + (' Bij veel maanlicht zie je minder sterren.' if licht else '')))
 
 
+def datumblok(manifest):
+    from klimaat import datumzin
+    z = datumzin(manifest)
+    return (f'<p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid #b0762a;border-radius:8px;padding:10px 12px;margin-top:20px;font-size:16px;line-height:1.55;color:{INKT}">'
+            f'📅 <strong>Deze datum vroeger.</strong> {escape(z)}</p>') if z else ''
+
+
+def kustblok(manifest):
+    from kust import zin
+    z = zin(manifest)
+    return (f'<p style="background:#ffffff;border:1px solid {RAND};border-left:4px solid {BLAUW};border-radius:8px;padding:10px 12px;font-size:16px;line-height:1.55;color:{INKT}">'
+            f'🌊 {escape(z)}</p>') if z else ''
+
+
 def uurgrafiek(manifest):
     n, x = next(((k, v) for k, v in (manifest.get('uurgrafiek') or {}).items() if manifest.get('assets', {}).get(f'dag{k}') == f'dag{k}.png'), (0, None))
     if not x:
@@ -384,8 +398,10 @@ def verdieping(data, manifest):
         try:
             blok = re.match(r'<h2>(.*?)</h2>(.*)', overzicht(manifest, soort), re.S)
             if blok:
-                kop = unescape(blok.group(1))
-                uit += uitklap(kop + (' in De Bilt' if soort == 'maandblok' else ''), blok.group(2))
+                kop, plaat = unescape(blok.group(1)), ''
+                if soort == 'maandblok' and assets.get('maand') == 'maand.png':
+                    plaat = beeld('maand.png', manifest['maandgrafiek']['alt'], f' style="display:block;width:100%;border-radius:8px;border:1px solid {RAND}"') + klein('Elke staaf is één dag: de gemiddelde temperatuur ten opzichte van normaal.')
+                uit += uitklap(kop + (' in De Bilt' if soort == 'maandblok' else ''), blok.group(2) + plaat)
         except Exception as fout:
             print(f'::warning::Overzicht {soort} overgeslagen: {type(fout).__name__}', flush=True)
     pluimen = [(n, f'pluimen-{n}dagen.png') for n in (5, 10) if assets.get(f'pluimen_{n}') == f'pluimen-{n}dagen.png']
@@ -393,8 +409,8 @@ def verdieping(data, manifest):
         pluimen.append((15, 'pluimen.png'))
     # Eén kopje; daarbinnen staat de kortste termijn open en kun je wisselen.
     if pluimen:
-        uit += uitklap('Pluimen en kansen', ''.join(uitklap(f'{n} dagen', beeld(bestand, f'Pluimen en kansen voor de Randstad, {n} dagen'), open_=i == 0, groep='ricoweer-pluimtermijn')
-                                                    for i, (n, bestand) in enumerate(pluimen)))
+        uit += uitklap('Pluimen en kansen', '<div style="padding-left:16px">' + ''.join(uitklap(f'{n} dagen', beeld(bestand, f'Pluimen en kansen voor de Randstad, {n} dagen'), open_=i == 0, groep='ricoweer-pluimtermijn')
+                                                    for i, (n, bestand) in enumerate(pluimen)) + '</div>')
     if assets.get('ec46') == 'ec46.png':
         uit += uitklap('Zes weken vooruit (EC46)', beeld('ec46.png', 'Verwachting voor zes weken, EC46'))
     try:
@@ -458,11 +474,13 @@ def pagina(data, manifest):
         '<h2>Het weerbericht</h2>',
         rest,
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
+        veilig('Kust en binnenland', kustblok, manifest),
         veilig('Uurgrafiek', uurgrafiek, manifest),
         veilig('Sneeuw', sneeuwblok, manifest),
         veilig('Vannacht', vannacht, manifest),
         veilig('Sterren kijken', sterren, manifest),
         veilig('Zonneboog', zonneboog, manifest),
+        veilig('Deze datum vroeger', datumblok, manifest),
         veilig('Oud en nieuw', oudjaar, manifest),
         veilig('Weerkaart', kaarten, manifest),
         veilig('Seizoenswijzer', seizoenswijzer, manifest),

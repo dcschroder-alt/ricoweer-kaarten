@@ -382,6 +382,21 @@ async def main():
     except Exception as exc:
         warn('Zonneboog niet gemaakt',exc)
     try:
+        # Maandgrafiek van De Bilt; staat bij de maand onder 'Meer weten?'.
+        from maandgrafiek import maak_maandgrafiek
+        nieuw=await asyncio.wait_for(maak_maandgrafiek(out,manifest),timeout=25)
+        write_json(out/'weerbericht.json',nieuw)
+        manifest.update(nieuw)
+    except Exception as exc:
+        warn('Maandgrafiek niet gemaakt',exc)
+    try:
+        # Kust en binnenland uit de landelijke scan van deze run.
+        from kust import maak as kust_maak
+        manifest.update(kust_maak(manifest))
+        write_json(out/'weerbericht.json',manifest)
+    except Exception as exc:
+        warn('Kust en binnenland niet beschikbaar',exc)
+    try:
         # EC46 in dezelfde stijl; bij een fout blijft het bestaande beeld.
         from ec46_beeld import maak_ec46
         await asyncio.wait_for(maak_ec46(out,manifest),timeout=25)

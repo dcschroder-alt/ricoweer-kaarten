@@ -146,7 +146,9 @@ def temperatuur(D, dagen):
     e, l = next(v for v in tx if v), [v for v in tx if v][-1]
     verschil = l[1] - e[1]
     zin = 'De temperatuur verandert weinig' if abs(verschil) < 1.5 else f'Het wordt geleidelijk {"kouder" if verschil < 0 else "zachter"}'
-    zin += f': maxima van {nl(e[1])}° naar {nl(l[1])}°.' if abs(verschil) >= 1.5 else f', met maxima rond {nl(l[1])}°.'
+    heel_ = sorted((nl(v[1]) for v in tx if v), key=lambda q: int(str(q).replace('−', '-')))
+    zin += (f': maxima van {nl(e[1])}° naar {nl(l[1])}°.' if abs(verschil) >= 1.5 else
+            f', met maxima rond {heel_[0]}°.' if heel_[0] == heel_[-1] else f', met maxima tussen {heel_[0]} en {heel_[-1]}°.')
     breed = l[2] - l[0]
     if breed >= 4:
         zin += f' Aan het eind loopt de verwachting uiteen van {nl(l[0])} tot {nl(l[2])}°.'

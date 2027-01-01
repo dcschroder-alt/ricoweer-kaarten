@@ -82,7 +82,7 @@ def verwachting(manifest):
             zin = "Het kan even wit worden, vooral op gras en auto's, maar het smelt snel."
         else:
             zin = 'Dat blijft niet liggen.'
-        uit.append({'dag': r['d'], 'kans': min(95, 5 * heel(kans / 5)), 'soort': soort, 'nat': soort != 'ja', 'wanneer': wanneer, 'zin': zin})
+        uit.append({'dag': r['d'], 'kans': min(95, 5 * heel(kans / 5)), 'soort': soort, 'nu': ver == 0, 'nat': soort != 'ja', 'wanneer': wanneer, 'zin': zin})
     return uit[:4]
 
 
@@ -90,17 +90,17 @@ def kop(rij):
     soorten = {r['soort'] for r in rij}
     if 'ja' in soorten:
         r = next(x for x in rij if x['soort'] == 'ja')
-        return f'Ja, dat kan op {DAG[r["dag"].weekday()]}.'
+        return 'Ja, dat kan vandaag.' if r.get('nu') else f'Ja, dat kan op {DAG[r["dag"].weekday()]}.'
     return "Hooguit even." if 'even' in soorten else 'Waarschijnlijk niet.'
 
 
 def regel(r):
-    return f'{DAG[r["dag"].weekday()]} {r["dag"].day}: {r["kans"]}% kans op {"natte sneeuw" if r["nat"] else "sneeuw"}{r["wanneer"]}. {r["zin"]}'
+    return f'{"vandaag" if r.get("nu") else DAG[r["dag"].weekday()] + " " + str(r["dag"].day)}: {r["kans"]}% kans op {"natte sneeuw" if r["nat"] else "sneeuw"}{r["wanneer"]}. {r["zin"]}'
 
 
 def regels(rij):
     """Een regel per dag, of een enkele zin als het nergens blijft liggen."""
     if len(rij) > 1 and all(r['soort'] == 'nee' for r in rij):
-        d = [f'{DAG[r["dag"].weekday()]} {r["kans"]}%' for r in rij]
+        d = [f'{"vandaag" if r.get("nu") else DAG[r["dag"].weekday()]} {r["kans"]}%' for r in rij]
         return [f'Kans op natte sneeuw: {", ".join(d[:-1])} en {d[-1]}. Die smelt meteen weg.']
     return [t[0].upper() + t[1:] for t in map(regel, rij)]

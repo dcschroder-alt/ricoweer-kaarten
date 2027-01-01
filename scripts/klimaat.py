@@ -57,6 +57,11 @@ def reeks(a, b):
     return [a + timedelta(days=i) for i in range((b - a).days + 1)]
 
 
+def glad(normaal, d, n=10):
+    """Normale temperatuur, gemiddeld over drie weken rond de dag: zonder toevallige bultjes."""
+    return round(sum(normaal[f'{d + timedelta(days=i):%m%d}'][0] for i in range(-n, n + 1)) / (2 * n + 1), 2)
+
+
 def maak(nu=None, haal=lees):
     vandaag = (nu or datetime.now(TZ)).date()
     b = json.loads((Path(__file__).parent / 'klimaat.json').read_text(encoding='utf-8'))
@@ -65,6 +70,16 @@ def maak(nu=None, haal=lees):
     if not compleet or (vandaag - max(compleet)).days > 6:
         return {}
     laatst, uit = max(compleet), {}
+    # Warmste en koudste keer op deze datum, met de metingen van na het recordbestand erbij.
+    c, sleutel = list(b['records'].get(f'{vandaag:%m%d}') or []), f'{vandaag:%m%d}'
+    if c:
+        for d, w in m.items():
+            if f'{d:%m%d}' == sleutel:
+                if w['TX'] is not None and w['TX'] > c[0]:
+                    c[0:2] = [w['TX'], d.year]
+                if w['TN'] is not None and w['TN'] < c[4]:
+                    c[4:6] = [w['TN'], d.year]
+        uit['datum'] = {'dag': vandaag.isoformat(), 'warm': c[0:2], 'koud': c[4:6]}
     # Maand tot nu toe; de eerste dagen van een maand de vorige maand.
     eerste = vandaag.replace(day=1)
     if (laatst - eerste).days < 4:
@@ -76,7 +91,8 @@ def maak(nu=None, haal=lees):
     v = vergelijk(m, dagen, b['normaal'])
     if v and len(dagen) >= 5:
         uit['maand'] = {'van': eerste.isoformat(), 'tot': eind.isoformat(), 'heel': (eind + timedelta(days=1)).day == 1, **v,
-                        'warm': uiterste(m, dagen, 'TX', True), 'koud': uiterste(m, dagen, 'TN', False)}
+                        'warm': uiterste(m, dagen, 'TX', True), 'koud': uiterste(m, dagen, 'TN', False),
+                        'reeks': [[(m.get(d) or {}).get('TG') if d <= eind else None, glad(b['normaal'], d)] for d in reeks(eerste, date(eerste.year + eerste.month // 12, eerste.month % 12 + 1, 1) - timedelta(days=1))]}
     # In januari het afgelopen jaar; vanaf februari het lopende jaar tot nu toe.
     jaar = vandaag.year - 1 if vandaag.month == 1 else vandaag.year
     if laatst >= date(jaar, 1, 20):
@@ -138,6 +154,14 @@ def maandblok(manifest, tabel, cel, klein):
            f'De koudste nacht was op {dag(date.fromisoformat(kd))} met {nl(kv)}°.')
     noot = 'Metingen van het KNMI' + ('' if x['heel'] else f' tot en met {dag(b)}') + '. Normaal is het gemiddelde over 1991 tot en met 2020' + ('.' if x['heel'] else ' voor dezelfde dagen.')
     return f'<h2>{escape(kop)}</h2><p>{escape(zin)}</p>' + vakken(x, tabel, cel) + klein(escape(noot))
+
+
+def datumzin(manifest):
+    """De warmste dag en koudste nacht op deze datum in De Bilt; leeg als de gegevens van een andere dag zijn."""
+    x = (manifest.get('klimaat') or {}).get('datum')
+    if not x or x['dag'] != manifest['publishedAt'][:10]:
+        return ''
+    return f'Op {dag(date.fromisoformat(x["dag"]))} werd het in De Bilt nooit warmer dan {nl(x["warm"][0])}° (in {x["warm"][1]}). De koudste nacht was {nl(x["koud"][0])}° (in {x["koud"][1]}). Gemeten sinds 1901.'
 
 
 def jaarblok(manifest, tabel, cel, klein):
