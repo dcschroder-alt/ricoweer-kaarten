@@ -17,7 +17,7 @@ SCAN_KEY = 'rico-national-scan-v75-35punten'
 # Eigen rustige ondergrond (omtrek en provincies, Natural Earth, publiek domein).
 LAND = Path(__file__).with_name('landkaart.json')
 # Vaste plaatsen, verdeeld over het land; dx/dy schuift het label als het anders botst.
-PLAATSEN = [['Terschelling', -10, -4], ['Leeuwarden', 16, 14], ['Groningen', 12, 2], ['Den Helder', 2, 6], ['Emmen', -4, 0],
+PLAATSEN = [['Terschelling', -10, -4], ['Leeuwarden', 16, 15], ['Groningen', 12, 2], ['Den Helder', 2, 6], ['Emmen', -4, 0],
             ['Emmeloord', 6, 2], ['Apeldoorn', 2, -2], ['Amsterdam', -2, 0], ['Enschede', -6, 2], ['Houten', 4, 2], ['Rotterdam', -4, 4], ['Nijmegen', 2, 2],
             ['Vlissingen', 12, -2], ['Breda', 4, 6], ['Eindhoven', 0, 0], ['Venlo', 4, 10], ['Maastricht', 2, -6]]
 
@@ -54,13 +54,13 @@ TEKEN_JS = r"""async ({pack, dag, land, plaatsen}) => {
     const x = punten.find(q => q.point.n === naam); if (!x) continue; n++;
     const [px, py] = xy(x.point.lon, x.point.lat), m = document.createElement('div'); m.className = 'rmePlek';
     m.style.cssText = `position:absolute;left:${px + dx}px;top:${py + dy}px;transform:translate(-50%,-50%);text-align:center;color:#12324a;text-shadow:${rand};white-space:nowrap;line-height:1`;
-    m.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:2px"><i style="font-style:normal;font-size:27px">${beeld(ricoDayIcon(x.rain, x.sun, dag, x.point.lat, x.point.lon, x.tx >= 6.5 ? 0 : x.snow))}</i><b style="font-size:22px;font-weight:800">${Math.round(x.tx)}°</b></div><div style="font-size:13px;font-weight:600;margin-top:1px;color:#2c4a5e">${ricoEsc(naam)}</div>`;
+    m.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:2px"><i style="font-style:normal;font-size:27px">${beeld(ricoDayIcon(x.rain, x.sun, dag, x.point.lat, x.point.lon, x.tx >= 6.5 ? 0 : x.snow))}</i><b style="font-size:22px;font-weight:800">${Math.round(x.tx)}°</b></div><div style="font-size:14px;font-weight:600;margin-top:1px;color:#2c4a5e">${ricoEsc(naam)}</div>`;
     el.append(m);
   }
   const datum = new Date(dag + 'T12:00:00').toLocaleDateString('nl-NL', {weekday: 'long', day: 'numeric', month: 'long'});
   const kop = document.createElement('div'); kop.style.cssText = 'position:absolute;left:16px;top:12px;color:#12324a;font:800 20px/1.2 Liberation Sans,Arial,sans-serif';
   kop.append(datum.charAt(0).toUpperCase() + datum.slice(1));
-  const sub = document.createElement('div'); sub.textContent = 'Weerbeeld en maximum'; sub.style.cssText = 'font:600 13px/1.5 Liberation Sans,Arial,sans-serif;color:#46606f'; kop.append(sub);
+  const sub = document.createElement('div'); sub.textContent = 'Weerbeeld en maximum'; sub.style.cssText = 'font:600 14px/1.5 Liberation Sans,Arial,sans-serif;color:#46606f'; kop.append(sub);
   el.append(kop); document.body.append(el);
   await new Promise(r => setTimeout(r, 700));
   return {dag, plaatsen: n};

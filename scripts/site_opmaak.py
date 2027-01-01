@@ -167,10 +167,7 @@ def uitklap(titel, inhoud, open_=False, groep=None):
 
 def kaarten(manifest):
     assets = manifest.get('assets', {})
-    morgen = assets.get('kaart_morgen')
-    # Op de telefoon volle breedte (anders worden plaatsnamen te klein), op een groot scherm begrensd.
-    smal = ' style="display:block;width:100%;max-width:420px;height:auto;margin:0 auto;border-radius:12px"'
-    if not morgen:
+    if not assets.get('kaart_morgen'):
         return ''
     namen = manifest.get('kaartDagen') or []
     def naam(i, anders):
@@ -178,10 +175,12 @@ def kaarten(manifest):
             return label(date.fromisoformat(namen[i])).capitalize()
         except (IndexError, ValueError, TypeError):
             return anders
-    uit = '<h2>Weerkaart van Nederland</h2>' + beeld(morgen, 'Weerkaart ' + naam(0, 'morgen'), smal)
-    if assets.get('kaart_overmorgen'):
-        uit += uitklap(naam(1, 'Overmorgen'), beeld(assets['kaart_overmorgen'], 'Weerkaart ' + naam(1, 'overmorgen'), smal))
-    return uit
+    # Vaste breedte per kaart: naast elkaar als de kolom breed genoeg is, op de
+    # telefoon vanzelf onder elkaar. Werkt zonder eigen CSS in WordPress.
+    stijl = 'display:inline-block;width:360px;max-width:100%;height:auto;margin:0 2px 8px;border-radius:12px;vertical-align:top'
+    img = ''.join(f'<img src="{BASE}{assets[k]}" alt="{escape("Weerkaart " + naam(i, w), quote=True)}" loading="lazy" style="{stijl}"/>'
+                  for i, (k, w) in enumerate((('kaart_morgen', 'morgen'), ('kaart_overmorgen', 'overmorgen'))) if assets.get(k))
+    return ('<h2>Weerkaart van Nederland</h2><!-- wp:html -->\n<div style="text-align:center;margin:0 0 20px">' + img + '</div>\n<!-- /wp:html -->\n')
 
 
 KNMI_NU = 'https://www.knmi.nl/nederland-nu/weer/waarschuwingen'
