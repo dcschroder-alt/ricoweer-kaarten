@@ -54,7 +54,7 @@ TEKEN_JS = r"""async ({pack, dag, land, plaatsen}) => {
     const x = punten.find(q => q.point.n === naam); if (!x) continue; n++;
     const [px, py] = xy(x.point.lon, x.point.lat), m = document.createElement('div'); m.className = 'rmePlek';
     m.style.cssText = `position:absolute;left:${px + dx}px;top:${py + dy}px;transform:translate(-50%,-50%);text-align:center;color:#12324a;text-shadow:${rand};white-space:nowrap;line-height:1`;
-    m.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:2px"><i style="font-style:normal;font-size:27px">${beeld(ricoDayIcon(x.rain, x.sun, dag, x.point.lat, x.point.lon, x.tx >= 6.5 ? 0 : x.snow))}</i><b style="font-size:22px;font-weight:800">${Math.round(x.tx)}°</b></div><div style="font-size:14px;font-weight:600;margin-top:1px;color:#2c4a5e">${ricoEsc(naam)}</div>`;
+    m.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:2px"><i style="font-style:normal;font-size:27px">${beeld(ricoDayIcon(x.rain, x.sun, dag, x.point.lat, x.point.lon, x.tx >= 6.5 ? 0 : x.tx >= 3 && x.rain >= .3 ? Math.min(x.snow, .49) : x.snow))}</i><b style="font-size:22px;font-weight:800">${Math.round(x.tx)}°</b></div><div style="font-size:14px;font-weight:600;margin-top:1px;color:#2c4a5e">${ricoEsc(naam)}</div>`;
     el.append(m);
   }
   const datum = new Date(dag + 'T12:00:00').toLocaleDateString('nl-NL', {weekday: 'long', day: 'numeric', month: 'long'});
