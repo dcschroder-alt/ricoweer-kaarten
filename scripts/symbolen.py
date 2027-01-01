@@ -121,7 +121,7 @@ def sterrenset():
 
 SVG_NACHT = nachtset()
 NAAM = {'zon': 'Zonnig', 'licht': 'Vrij zonnig', 'half': 'Zon en wolken', 'veel': 'Veel bewolking', 'bewolkt': 'Bewolkt', 'buitje': 'Een enkele bui', 'buien': 'Buien en zon', 'lichteregen': 'Lichte regen',
-        'regen': 'Regen', 'hevig': 'Veel regen', 'nattesneeuw': 'Natte sneeuw', 'sneeuwbui': 'Sneeuwbuien', 'sneeuw': 'Sneeuw', 'ijzel': 'IJzel',
+        'regen': 'Regen', 'hevig': 'Veel regen', 'nattesneeuw': 'Natte sneeuw', 'sneeuwbui': 'Winterse buien', 'sneeuw': 'Sneeuw', 'ijzel': 'IJzel',
         'onweer': 'Onweer', 'mist': 'Mist'}
 EMOJI = {'zon': '☀️', 'licht': '🌤️', 'half': '⛅', 'veel': '🌥️', 'bewolkt': '☁️', 'buitje': '🌦️', 'buien': '🌦️', 'lichteregen': '🌧️', 'regen': '🌧️', 'hevig': '🌧️', 'nattesneeuw': '🌨️',
          'sneeuwbui': '🌨️', 'sneeuw': '🌨️', 'ijzel': '🌧️', 'onweer': '⛈️', 'mist': '🌫️'}

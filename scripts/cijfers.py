@@ -29,6 +29,23 @@ def daglengte(d, breedte=52.1):
     return 24 * math.acos(max(-1, min(1, c))) / math.pi
 
 
+def deel_overdag(manifest, d):
+    """Deel van de neerslag dat tussen 6 en 18 uur valt (0-1), of None. Een uurwaarde hoort bij het uur ervoor."""
+    uren, nul = manifest.get('uren') or {}, datetime(d.year, d.month, d.day)
+    rij = [(uren.get((nul + timedelta(hours=i)).isoformat(timespec='minutes')) or [None, None])[1] for i in range(1, 25)]
+    if not all(finite(v) for v in rij) or sum(rij) < .05:
+        return None
+    return sum(rij[6:18]) / sum(rij)
+
+
+def regen_overdag(mm, deel):
+    """Valt het meeste 's avonds of 's nachts, dan telt voor het symbool alleen wat er overdag valt."""
+    if not finite(deel) or deel >= .35:
+        return mm
+    v = mm * deel
+    return 0 if deel <= .25 and v < .5 else v
+
+
 def gelijk(manifest):
     """Kopie van het manifest waarin 'days' de gezamenlijke dagcijfers bevat."""
     rijen, ens, uit = valid(manifest.get('days', [])), ensemble_by_date(manifest), []
@@ -41,6 +58,7 @@ def gelijk(manifest):
                 if q:
                     n[eigen] = q[1] if k >= 5 else (r[eigen] + q[1]) / 2
             n['min'] = min(n['min'], n['max'])
+        n['overdag'] = regen_overdag(n['rain'], deel_overdag(manifest, r['d']))
         uit.append(n)
     return {**manifest, 'days': uit}
 
@@ -67,16 +85,20 @@ def nat(rij):
 
 def symboolcode(rij, d, sneeuw=None, onweer=None, mist=False):
     """Naam van het eigen weersymbool. sneeuw is een kans in procenten, onweer een deel van de dag (0-1)."""
-    s, n, koud = lucht(rij, d), nat(rij), rij['max']
+    regen = rij.get('overdag', rij['rain'])
+    s, n, koud = lucht(rij, d), nat({'rain': regen}), rij['max']
     if n:
+        # Met flink wat zon blijft de zon in het symbool staan.
+        if s >= 2 and finite(sneeuw) and (sneeuw >= 40 and koud < 6.5 or sneeuw >= 35 and koud < 5):
+            return 'sneeuwbui'
         if finite(sneeuw) and sneeuw >= 50 and koud < 6.5:
-            return 'nattesneeuw' if koud >= 3 else 'sneeuwbui' if s >= 2 else 'sneeuw'
+            return 'nattesneeuw' if koud >= 3 else 'sneeuw'
         # Vanaf 40% kleuren ook de balkjes in de grafiek paars; dan hoort er een vlok bij.
         if finite(sneeuw) and (sneeuw >= 40 and koud < 6.5 or sneeuw >= 35 and koud < 5):
             return 'nattesneeuw'
         if finite(onweer) and onweer >= .15:
             return 'onweer'
-        if rij['rain'] >= 10 and s < 2:
+        if regen >= 10 and s < 2:
             return 'hevig'
         zon = s >= (2 if n == 3 else 1)
         if n == 1:
@@ -146,6 +168,12 @@ class Schrijver:
         vlok = 'natte sneeuw' if r['max'] >= 3 else 'sneeuw'
         hagel = self.kans('hagel', d) >= 30
         klap = ' en een klap onweer' if ((self.extra.get(d.isoformat()) or {}).get('onweer') or 0) > 0 else ''
+        buiten = ''
+        if self.uren:
+            from uren import buiten_overdag
+            buiten = buiten_overdag(self.uren, d)
+        if n == 1 and buiten:
+            return zin + f'. Overdag is het waarschijnlijk droog; een enkele bui valt vooral {"in de avond" if buiten == "avond" else "in de nacht en vroege ochtend"}.'
         if n == 1 and hagel:
             return zin + f'. Er kan een enkele bui vallen, mogelijk met hagel{klap}.'
         if n == 1 and sneeuw:
@@ -153,11 +181,8 @@ class Schrijver:
         if n == 1:
             return zin + '. ' + self.kies('n1', ('Er kan een enkele bui vallen, maar meestal is het droog.', 'Een buitje is mogelijk, al is het vaker droog dan nat.'))
         hoeveel = f'ongeveer {heel(r["rain"])} mm'
-        if self.uren:
-            from uren import buiten_overdag
-            deel = buiten_overdag(self.uren, d)
-            if deel:
-                return zin + f'. Overdag is het meestal droog; de neerslag valt vooral {"in de avond" if deel == "avond" else "in de nacht en vroege ochtend"}, samen {hoeveel}.'
+        if buiten:
+            return zin + f'. Overdag is het meestal droog; de neerslag valt vooral {"in de avond" if buiten == "avond" else "in de nacht en vroege ochtend"}, samen {hoeveel}.'
         if sneeuw:
             if s >= 2:
                 return zin + f'. Er trekken buien over, samen {hoeveel}, mogelijk ook met {vlok}.'
