@@ -94,7 +94,7 @@ def avond_nacht(*args, **kw):
     return re.sub(r'((?:rond|ongeveer) -?1) graden', r'\1 graad', uit)
 
 
-def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
+def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False, avond_al=False):
     """Eén of twee zinnen over de avond en de nacht na dag d. Leeg zonder uren."""
     av = deel(uren, d, vanaf, 24) if vanaf < 23 else None
     na = deel(uren, d, 24, 32 if d.month in (10, 11, 12, 1, 2, 3) else 31)
@@ -110,9 +110,12 @@ def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
     if not av:
         return f'{nacht} {kou}.' + ((' Er valt dan af en toe regen' if na['rain'] >= 2 else ' Er kan dan een bui vallen') + wit + '.' if nn else '')
     an = is_nat(av)
+    if avond_al and nn:
+        # De dagzin noemt de avond al: dan alleen nog de nacht.
+        return f'{nacht} ' + ('valt er nog af en toe regen' if na['rain'] >= 2 else 'kan er nog een bui vallen') + wit.replace('mogelijk ook', 'misschien') + '. ' + los
     if an and nn:
         # Avond en nacht allebei nat: samen in een zin.
-        wie = 'Vanavond en vannacht' if nu else 'Vanavond en de komende nacht' if heden else kies('avw', ("'s Avonds en in de nacht", 'Ook in de avond en nacht'))
+        wie = 'Vanavond en vannacht' if nu else 'Vanavond en de komende nacht' if heden else kies('avw', (f"'s Avonds en {nacht[0].lower()}{nacht[1:]}", f'Ook in de avond en {nacht[0].lower()}{nacht[1:]}'))
         if av['rain'] >= 2 and na['rain'] >= 2:
             uit = f'{wie} regent het van tijd tot tijd'
         elif av['rain'] >= 2:
@@ -121,6 +124,7 @@ def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
             uit = f'{wie} valt er af en toe regen, later wat meer'
         else:
             uit = f'{wie} ' + kies('avn', ('kan er een bui vallen', 'is een bui mogelijk'))
+            wit = wit.replace('mogelijk ook', 'misschien')
         return uit + wit + '. ' + los
     if not an and not nn and not dag_nat:
         # Hele etmaal droog: in één zin.
@@ -130,6 +134,8 @@ def _avond_nacht(uren, d, dag_nat, vandaag, kies, vanaf=18, sneeuw=0, nu=False):
             return f'Vanavond en de komende nacht blijft het droog. {los}'
         return kies('avd', ('De avond en nacht verlopen droog. ', 'Ook in de avond en nacht blijft het droog. ')) + los
     wie = 'Vanavond' if nu or heden else "'s Avonds"
+    if an and avond_al:
+        return f'{nacht} {kou}' + (' en wordt het droog.' if heel(na['lo']) >= 1 else '. Het wordt dan droog.')
     if an:
         uit = f'{wie} ' + ('regent het van tijd tot tijd. ' if av['rain'] >= 2 else kies('avn', ('kan er een bui vallen. ', 'is een bui mogelijk. ')))
         return uit + f'{nacht} {kou}' + (' en wordt het droog.' if heel(na['lo']) >= 1 else '. Het wordt dan droog.')

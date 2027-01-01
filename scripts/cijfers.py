@@ -162,12 +162,15 @@ class Schrijver:
     def weer(self, r, d):
         zin = self._weer(r, d)
         # Valt er overdag ook wat, maar het meeste erbuiten, dan hoort dat erbij.
-        if self.uren and nat(r) >= 2 and r.get('overdag', r['rain']) < r['rain'] and 'valt vooral' not in zin:
+        if self.uren and nat(r) >= 2 and r.get('overdag', r['rain']) < r['rain'] and ' vooral in de ' not in zin:
             from uren import deel
             a, c = deel(self.uren, d, 0, 6), deel(self.uren, d, 18, 24)
             if a and c:
                 a, c = a['rain'], c['rain']
-                zin += ' Het meeste valt in de ' + ('nacht en vroege ochtend' if a >= 2 * c else 'avond' if c >= 2 * a else 'avond en nacht') + '.'
+                if a >= 2 * c:
+                    zin += ' Het meeste viel al in de afgelopen nacht.' if d == self.vandaag else f' Het meeste valt al in de nacht naar {naam(d, self.vandaag)}.'
+                else:
+                    zin += ' Het meeste valt ' + ('in de avond.' if c >= 2 * a else 'vóór de ochtend en in de avond.')
         return zin
 
     def _weer(self, r, d):
@@ -184,7 +187,7 @@ class Schrijver:
             from uren import buiten_overdag
             buiten = buiten_overdag(self.uren, d)
         if n == 1 and buiten:
-            return zin + f'. Overdag is het waarschijnlijk droog; een enkele bui valt vooral {"in de avond" if buiten == "avond" else "in de nacht en vroege ochtend"}.'
+            return zin + '. Overdag is het waarschijnlijk droog; ' + ('een enkele bui valt vooral in de avond.' if buiten == 'avond' else 'de meeste buien vielen in de afgelopen nacht.' if d == self.vandaag else f'een enkele bui valt vooral in de nacht naar {naam(d, self.vandaag)}.')
         if n == 1 and hagel:
             return zin + f'. Er kan een enkele bui vallen, mogelijk met hagel{klap}.'
         if n == 1 and sneeuw:
@@ -193,7 +196,7 @@ class Schrijver:
             return zin + '. ' + self.kies('n1', ('Er kan een enkele bui vallen, maar meestal is het droog.', 'Een buitje is mogelijk, al is het vaker droog dan nat.'))
         hoeveel = f'ongeveer {heel(r["rain"])} mm'
         if buiten:
-            return zin + f'. Overdag is het meestal droog; de neerslag valt vooral {"in de avond" if buiten == "avond" else "in de nacht en vroege ochtend"}, samen {hoeveel}.'
+            return zin + '. Overdag is het meestal droog; de neerslag ' + ('valt vooral in de avond' if buiten == 'avond' else 'viel vooral in de afgelopen nacht' if d == self.vandaag else f'valt vooral in de nacht naar {naam(d, self.vandaag)}') + f', samen {hoeveel}.'
         if sneeuw:
             if s >= 2:
                 return zin + f'. Er trekken buien over, samen {hoeveel}, mogelijk ook met {vlok}.'
@@ -376,7 +379,7 @@ def weerbericht(manifest, data):
     for r, d in dicht[:3]:
         zin, morgen = s.dag(r, d), d + timedelta(days=1)
         if uren:
-            z = avond_nacht(uren, d, nat(r) >= 2, vandaag, s.kies, sneeuw=s.kans('sneeuw', morgen))
+            z = avond_nacht(uren, d, nat(r) >= 2, vandaag, s.kies, sneeuw=s.kans('sneeuw', morgen), avond_al='in de avond' in zin)
             if z:
                 zin += ' ' + z
                 s.nacht_beschreven.add(morgen)
