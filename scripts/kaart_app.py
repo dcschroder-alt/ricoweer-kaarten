@@ -14,34 +14,56 @@ APP = os.environ.get('RICO_APP_URL', 'https://dcschroder-alt.github.io/Regioweer
 SCAN = Path(os.environ.get('SCAN_CACHE_PATH', '.cache/rico_national_scan.json'))
 SCAN_KEY = 'rico-national-scan-v75-35punten'
 
-TEKEN_JS = r"""async ({pack, dag}) => {
-  if (typeof ricoRenderMap !== 'function' || typeof ricoFitMap !== 'function') throw Error('App heeft de nieuwe weerkaart nog niet');
+# Eigen rustige ondergrond (omtrek en provincies, Natural Earth, publiek domein).
+LAND = Path(__file__).with_name('landkaart.json')
+# Vaste plaatsen, verdeeld over het land; dx/dy schuift het label als het anders botst.
+PLAATSEN = [['Terschelling', -10, -4], ['Leeuwarden', 16, 14], ['Groningen', 12, 2], ['Den Helder', 2, 6], ['Emmen', -4, 0],
+            ['Emmeloord', 6, 2], ['Apeldoorn', 2, -2], ['Amsterdam', -2, 0], ['Enschede', -6, 2], ['Houten', 4, 2], ['Rotterdam', -4, 4], ['Nijmegen', 2, 2],
+            ['Vlissingen', 12, -2], ['Breda', 4, 6], ['Eindhoven', 0, 0], ['Venlo', 4, 10], ['Maastricht', 2, -6]]
+
+TEKEN_JS = r"""async ({pack, dag, land, plaatsen}) => {
+  if (typeof ricoRenderMap !== 'function' || typeof ricoDayIcon !== 'function') throw Error('App heeft de weerkaart niet');
   renderNationalScanData(pack.days, pack.models || [], true);
-  document.getElementById('ricomapType').value = 'sky';
-  document.getElementById('ricomapDay').value = dag;
-  await ricoRenderMap();
-  for (let d = document.getElementById('ricoMapSection')?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
-  const el = document.getElementById('ricomapCanvas');
-  el.style.cssText += ';width:440px!important;height:590px!important;max-height:none!important;border-radius:0!important';
-  ricoLeafletMap.zoomControl?.remove();
-  // Op een telefoon wordt de afbeelding verkleind; daarom grotere cijfers en symbolen.
-  if (!document.getElementById('rmExportStijl')) { const st = document.createElement('style'); st.id = 'rmExportStijl';
-    st.textContent = '#ricomapCanvas .rmVal{font-size:18px!important;height:32px!important;padding:0 6px!important}#ricomapCanvas .rmVal i{font-size:19px!important}'; document.head.appendChild(st); }
-  await new Promise(r => setTimeout(r, 300));
-  ricoFitMap(); ricoLeafletMap.panBy([0, -26], {animate: false}); ricoDrawMapMarkers();
-  let kop = document.getElementById('rmExportKop');
-  if (!kop) { kop = document.createElement('div'); kop.id = 'rmExportKop'; el.appendChild(kop); }
-  kop.style.cssText = 'position:absolute;left:10px;top:10px;z-index:900;background:#ffffffeb;color:#12324a;border-radius:10px;padding:7px 11px;font:800 17px/1.25 system-ui,sans-serif;box-shadow:0 1px 6px #0b2a4233';
+  const d = ricoMapDays().find(x => x.date === dag);
+  if (!d) return {dag: '', plaatsen: 0};
+  const punten = ricoDayPts(d).filter(x => Number.isFinite(x.tx) && Number.isFinite(x.point?.lat));
+  const B = 440, H = 560, merc = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360)) * 180 / Math.PI;
+  const S = 106.5, X0 = 3.27, Y0 = merc(53.72), xy = (lon, lat) => [(lon - X0) * S, (Y0 - merc(lat)) * S + 26];
+  const pad = ringen => ringen.map(r => 'M' + r.map(p => xy(p[0], p[1]).map(v => v.toFixed(1)).join(' ')).join('L') + 'Z').join('');
+  // Zachte kleur per vlakje: afstandsgewogen gemiddelde van alle scanpunten.
+  const c = document.createElement('canvas'), f = 4; c.width = B / f; c.height = H / f; const g = c.getContext('2d');
+  const pp = punten.map(x => [...xy(x.point.lon, x.point.lat), x.tx]);
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+    let t = 0, w = 0; for (const q of pp) { const a = 1 / (((q[0] - x * f) ** 2 + (q[1] - y * f) ** 2) + 500) ** 1.5; t += a * q[2]; w += a; }
+    g.fillStyle = ricoMapColor(t / w); g.fillRect(x, y, 1, 1);
+  }
+  const nl = pad(land.nl);
+  document.getElementById('rmEigen')?.remove();
+  const el = document.createElement('div'); el.id = 'rmEigen';
+  el.style.cssText = `position:fixed;left:0;top:0;width:${B}px;height:${H}px;z-index:2147483000;overflow:hidden;background:#dcebf3;font-family:Liberation Sans,Arial,sans-serif`;
+  el.innerHTML = `<svg viewBox="0 0 ${B} ${H}" width="${B}" height="${H}" style="position:absolute;inset:0"><defs><clipPath id="rmeK"><path d="${nl}" clip-rule="evenodd"/></clipPath><filter id="rmeS" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3.5" flood-color="#1c3f57" flood-opacity=".28"/></filter></defs>
+   <path d="${pad(land.buren)}" fill="#ece9e1" stroke="#d6d1c5" stroke-width="1"/>
+   <path d="${nl}" fill="#fff" fill-rule="evenodd" filter="url(#rmeS)"/>
+   <g clip-path="url(#rmeK)"><image href="${c.toDataURL()}" width="${B}" height="${H}" preserveAspectRatio="none" opacity=".62"/></g>
+   ${Object.values(land.provincies).map(r => `<path d="${pad(r)}" fill="none" stroke="#fff" stroke-width="1.3" stroke-opacity=".85" stroke-linejoin="round"/>`).join('')}
+   <path d="${nl}" fill="none" stroke="#5f7f92" stroke-width="1.1" stroke-linejoin="round"/></svg>`;
+  const rand = '0 0 3px #fff,0 0 3px #fff,0 0 4px #fff,0 0 5px #fff';
+  const beeld = t => (typeof rwSym === 'function' && rwSym(t)) || t;
+  let n = 0;
+  for (const [naam, dx, dy] of plaatsen) {
+    const x = punten.find(q => q.point.n === naam); if (!x) continue; n++;
+    const [px, py] = xy(x.point.lon, x.point.lat), m = document.createElement('div'); m.className = 'rmePlek';
+    m.style.cssText = `position:absolute;left:${px + dx}px;top:${py + dy}px;transform:translate(-50%,-50%);text-align:center;color:#12324a;text-shadow:${rand};white-space:nowrap;line-height:1`;
+    m.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:2px"><i style="font-style:normal;font-size:27px">${beeld(ricoDayIcon(x.rain, x.sun, dag, x.point.lat, x.point.lon, x.tx >= 6.5 ? 0 : x.snow))}</i><b style="font-size:22px;font-weight:800">${Math.round(x.tx)}°</b></div><div style="font-size:13px;font-weight:600;margin-top:1px;color:#2c4a5e">${ricoEsc(naam)}</div>`;
+    el.append(m);
+  }
   const datum = new Date(dag + 'T12:00:00').toLocaleDateString('nl-NL', {weekday: 'long', day: 'numeric', month: 'long'});
-  kop.innerHTML = '';
+  const kop = document.createElement('div'); kop.style.cssText = 'position:absolute;left:16px;top:12px;color:#12324a;font:800 20px/1.2 Liberation Sans,Arial,sans-serif';
   kop.append(datum.charAt(0).toUpperCase() + datum.slice(1));
-  const sub = document.createElement('div'); sub.textContent = 'Weerbeeld en maximumtemperatuur';
-  sub.style.cssText = 'font:600 12px/1.3 system-ui,sans-serif;color:#46606f'; kop.append(sub);
-  const eind = Date.now() + 9000;
-  const tegels = () => [...el.querySelectorAll('.leaflet-tile')];
-  while (Date.now() < eind && (!tegels().length || tegels().some(t => !t.complete))) await new Promise(r => setTimeout(r, 200));
-  await new Promise(r => setTimeout(r, 500));
-  return {dag: ricoMapDate, plaatsen: el.querySelectorAll('.rmPin').length, ondergrond: tegels().filter(t => t.naturalWidth > 1).length};
+  const sub = document.createElement('div'); sub.textContent = 'Weerbeeld en maximum'; sub.style.cssText = 'font:600 13px/1.5 Liberation Sans,Arial,sans-serif;color:#46606f'; kop.append(sub);
+  el.append(kop); document.body.append(el);
+  await new Promise(r => setTimeout(r, 700));
+  return {dag, plaatsen: n};
 }"""
 
 
@@ -55,12 +77,13 @@ async def teken(context, uit, dagen, pack, app=APP):
     await page.goto(app, wait_until='domcontentloaded', timeout=30000)
     await page.wait_for_timeout(2500)
     klaar = {}
+    land = json.loads(LAND.read_text(encoding='utf-8'))
     for naam, dag in dagen.items():
-        info = await page.evaluate(TEKEN_JS, {'pack': pack, 'dag': dag})
-        if info['dag'] != dag or info['plaatsen'] < 12 or info['ondergrond'] < 4:
+        info = await page.evaluate(TEKEN_JS, {'pack': pack, 'dag': dag, 'land': land, 'plaatsen': PLAATSEN})
+        if info['dag'] != dag or info['plaatsen'] < 12:
             raise ValueError(f'Weerkaart onvolledig: {info}')
         doel = uit / f'kaart-{naam}.png'
-        await page.locator('#ricomapCanvas').screenshot(path=str(doel), type='png', animations='disabled', timeout=8000)
+        await page.locator('#rmEigen').screenshot(path=str(doel), type='png', animations='disabled', timeout=8000)
         if doel.stat().st_size < 40000:
             doel.unlink()
             raise ValueError('Weerkaart-PNG lijkt leeg')

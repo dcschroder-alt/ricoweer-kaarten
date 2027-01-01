@@ -168,8 +168,8 @@ def uitklap(titel, inhoud, open_=False, groep=None):
 def kaarten(manifest):
     assets = manifest.get('assets', {})
     morgen = assets.get('kaart_morgen')
-    # Iets kleiner dan de tekst breed is, en gecentreerd.
-    smal = ' style="display:block;width:78%;max-width:400px;height:auto;margin:0 auto"'
+    # Op de telefoon volle breedte (anders worden plaatsnamen te klein), op een groot scherm begrensd.
+    smal = ' style="display:block;width:100%;max-width:420px;height:auto;margin:0 auto;border-radius:12px"'
     if not morgen:
         return ''
     namen = manifest.get('kaartDagen') or []
