@@ -203,6 +203,12 @@ def kaarten(manifest):
     stijl = 'display:inline-block;width:360px;max-width:100%;height:auto;margin:0 2px 8px;border-radius:12px;vertical-align:top'
     img = ''.join(f'<img src="{BASE}{assets[k]}" alt="{escape("Weerkaart " + naam(i, w), quote=True)}" loading="lazy" style="{stijl}"/>'
                   for i, (k, w) in enumerate((('kaart_morgen', 'morgen'), ('kaart_overmorgen', 'overmorgen'))) if assets.get(k))
+    # Neerslag- of windkaart, alleen als kaart_app.py die de moeite waard vond.
+    for x in manifest.get('kaartExtra') or []:
+        soort = {'rain': 'neerslag', 'wind': 'windkracht', 'gust': 'windstoten'}.get(x.get('laag'))
+        if soort and re.fullmatch(r'kaart-[a-z]+\.png', x.get('bestand') or ''):
+            alt = f"Kaart met de {soort} op {label(date.fromisoformat(x['dag']))}"
+            img += f'<img src="{BASE}{x["bestand"]}" alt="{escape(alt, quote=True)}" loading="lazy" style="{stijl}"/>'
     return ('<h2>Weerkaart van Nederland</h2><!-- wp:html -->\n<div style="text-align:center;margin:0 0 20px">' + img + '</div>\n<!-- /wp:html -->\n')
 
 
