@@ -257,7 +257,7 @@ def sneeuwblok(manifest):
 
 def zonneboog(manifest):
     alt = (manifest.get('zonneboog') or {}).get('alt')
-    return beeld('zonneboog.png', alt, ' style="display:block;width:100%;max-width:420px;margin:0 auto"') if alt and manifest.get('assets', {}).get('zonneboog') == 'zonneboog.png' else ''
+    return beeld('zonneboog.png', alt, f' style="display:block;width:100%;max-width:420px;margin:20px auto 0;border-radius:8px;border:1px solid {RAND}"') if alt and manifest.get('assets', {}).get('zonneboog') == 'zonneboog.png' else ''
 
 
 def sterren(manifest):
@@ -343,20 +343,20 @@ def feestdagen(manifest):
 
 
 def uitschieters(manifest):
-    """Alleen wat niet al in de samenvatting of het weerbericht staat."""
+    """Alleen bijzondere dingen: dagrecords, strenge vorst en erg natte dagen. Is er niets, dan geen blok."""
     rijen = valid(manifest.get('days', []))[:10]
     if len(rijen) < 3:
         return ''
     naam = lambda r: holiday(r['d']) or label(r['d'])
-    zon, koud, regels = max(rijen, key=lambda r: r['sun']), min(rijen, key=lambda r: r['min']), []
+    nat, koud, regels = max(rijen, key=lambda r: r['rain']), min(rijen, key=lambda r: r['min']), []
     komma = lambda v: f'{v:.1f}'.replace('.', ',')
     for r in manifest.get('records') or []:
         d = date.fromisoformat(r['dag'])
         regels.append(f'🏆 <strong>Dagrecord {"in zicht" if r["verwacht"] else "mogelijk"} in De Bilt:</strong> {escape(holiday(d) or label(d))}, {r["naam"]}. '
                       f'De verwachting is {komma(r["v"])}°, het record {komma(r["record"])}° uit {r["jaar"]}')
-    if zon['sun'] >= 1:
-        regels.append(f'☀️ <strong>Meeste zon:</strong> {escape(naam(zon))}, ongeveer {heel(zon["sun"])} uur')
-    if koud['min'] < 5:
+    if nat['rain'] >= 15:
+        regels.append(f'💧 <strong>Veel regen:</strong> {escape(naam(nat))}, ongeveer {heel(nat["rain"])} mm')
+    if koud['min'] <= -5:
         regels.append(f'❄️ <strong>Koudste nacht:</strong> {escape(naam(koud))}, rond {heel(koud["min"])}°')
     return '<h2>Wat valt op de komende tien dagen</h2><ul>' + ''.join(f'<li>{r}</li>' for r in regels) + '</ul>' if regels else ''
 
@@ -374,6 +374,12 @@ def terugblik(manifest):
 
 def verdieping(data, manifest):
     assets, uit = manifest.get('assets', {}), ''
+    try:
+        blok = re.match(r'<h2>(.*?)</h2>(.*)', terugblik(manifest), re.S)
+        if blok:
+            uit += uitklap(unescape(blok.group(1)), blok.group(2))
+    except Exception as fout:
+        print(f'::warning::Terugblik overgeslagen: {type(fout).__name__}: {fout}', flush=True)
     for soort in ('maandblok', 'jaarblok'):
         try:
             blok = re.match(r'<h2>(.*?)</h2>(.*)', overzicht(manifest, soort), re.S)
@@ -385,8 +391,10 @@ def verdieping(data, manifest):
     pluimen = [(n, f'pluimen-{n}dagen.png') for n in (5, 10) if assets.get(f'pluimen_{n}') == f'pluimen-{n}dagen.png']
     if assets.get('pluimen') == 'pluimen.png':
         pluimen.append((15, 'pluimen.png'))
-    for n, bestand in pluimen:
-        uit += uitklap(f'Pluimen en kansen: {n} dagen', beeld(bestand, f'Pluimen en kansen voor de Randstad, {n} dagen'), groep='ricoweer-pluimtermijn')
+    # Eén kopje; daarbinnen staat de kortste termijn open en kun je wisselen.
+    if pluimen:
+        uit += uitklap('Pluimen en kansen', ''.join(uitklap(f'{n} dagen', beeld(bestand, f'Pluimen en kansen voor de Randstad, {n} dagen'), open_=i == 0, groep='ricoweer-pluimtermijn')
+                                                    for i, (n, bestand) in enumerate(pluimen)))
     if assets.get('ec46') == 'ec46.png':
         uit += uitklap('Zes weken vooruit (EC46)', beeld('ec46.png', 'Verwachting voor zes weken, EC46'))
     try:
@@ -447,20 +455,19 @@ def pagina(data, manifest):
         veilig('In het kort', kort, manifest, data),
         veilig('Nieuws', nieuws, manifest),
         veilig('Dagstrook', dagstrook, manifest, data),
+        '<h2>Het weerbericht</h2>',
+        rest,
+        veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Uurgrafiek', uurgrafiek, manifest),
         veilig('Sneeuw', sneeuwblok, manifest),
         veilig('Vannacht', vannacht, manifest),
         veilig('Sterren kijken', sterren, manifest),
         veilig('Zonneboog', zonneboog, manifest),
-        '<h2>Het weerbericht</h2>' if any(k.startswith('dag1') for k in manifest.get('assets', {})) else '',
-        rest,
-        veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Oud en nieuw', oudjaar, manifest),
         veilig('Weerkaart', kaarten, manifest),
         veilig('Seizoenswijzer', seizoenswijzer, manifest),
         veilig('Feestdagen', feestdagen, manifest),
         veilig('Uitschieters', uitschieters, manifest),
-        veilig('Terugblik', terugblik, manifest),
         veilig('Verdieping', verdieping, data, manifest),
         toelichting(data, bool(eigen)),
     ])

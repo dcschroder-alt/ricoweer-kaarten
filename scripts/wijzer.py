@@ -86,6 +86,18 @@ def dagtekst(d):
     return holiday(d) or f'{KORT[d.weekday()]} {d.day} {MAAND[d.month - 1]}'
 
 
+def sneeuwnaam(manifest, dag):
+    """'Natte sneeuw' als het op die dag overdag 3 graden of warmer wordt."""
+    for r in manifest.get('days') or []:
+        if r.get('date') == dag and finite(r.get('max')):
+            return 'Natte sneeuw' if r['max'] >= 3 else 'Sneeuw'
+    for r in manifest.get('ensembleDays') or []:
+        q = r.get('tx') if r.get('date') == dag else None
+        if isinstance(q, list) and len(q) == 3 and finite(q[1]):
+            return 'Natte sneeuw' if q[1] >= 3 else 'Sneeuw'
+    return 'Sneeuw'
+
+
 def wijzerblok(manifest, klein, zacht, rand):
     g = gegevens(manifest)
     if not g:
@@ -93,10 +105,12 @@ def wijzerblok(manifest, klein, zacht, rand):
     rijen, uitleg = '', []
     for r in g['regels']:
         icoon, naam, kleur, _, _ = SOORT[r['soort']]
+        if r['soort'] == 'sneeuw':
+            naam = sneeuwnaam(manifest, r['dag'])
         vol = 0 if r['top'] < 2.5 else max(1, min(10, heel(r['top'] / 10)))
         balk = f'<span style="color:{kleur};font-size:22px;line-height:1.1">{"■" * vol}</span><span style="color:#d9dfe3;font-size:22px;line-height:1.1">{"■" * (10 - vol)}</span>'
         trend = {'groeit': '↗ kans groeit', 'neemt af': '↘ kans neemt af', 'gelijk': '→ weinig veranderd'}.get(r['richting'], '') if r['top'] >= 5 else ''
-        onder = ' · '.join(x for x in (f'grootst op {dagtekst(r["dag"])}' if r['top'] >= 5 else '', trend) if x)
+        onder = ' · '.join(x for x in ('grootst vandaag' if r['dag'] == manifest['publishedAt'][:10] and r['top'] >= 5 else f'grootst op {dagtekst(r["dag"])}' if r['top'] >= 5 else '', trend) if x)
         rijen += (f'<tr><td style="padding:9px 10px;background:#ffffff;border:1px solid {rand};border-radius:8px;line-height:1.45;font-size:15px;color:#2f3a42">'
                   f'{icoon} <strong>{naam}: {_pct(r["top"])}</strong><br>{balk}' + (f'<br><span style="font-size:13px;color:{zacht}">{onder}</span>' if onder else '') + '</td></tr>')
         if r['soort'] in UITLEG:

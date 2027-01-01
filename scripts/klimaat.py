@@ -77,9 +77,9 @@ def maak(nu=None, haal=lees):
     if v and len(dagen) >= 5:
         uit['maand'] = {'van': eerste.isoformat(), 'tot': eind.isoformat(), 'heel': (eind + timedelta(days=1)).day == 1, **v,
                         'warm': uiterste(m, dagen, 'TX', True), 'koud': uiterste(m, dagen, 'TN', False)}
-    # Jaaroverzicht van 26 december tot en met 10 januari.
-    if (vandaag.month, vandaag.day) >= (12, 26) or (vandaag.month == 1 and vandaag.day <= 10):
-        jaar = vandaag.year if vandaag.month == 12 else vandaag.year - 1
+    # In januari het afgelopen jaar; vanaf februari het lopende jaar tot nu toe.
+    jaar = vandaag.year - 1 if vandaag.month == 1 else vandaag.year
+    if laatst >= date(jaar, 1, 20):
         dagen = reeks(date(jaar, 1, 1), min(laatst, date(jaar, 12, 31)))
         v = vergelijk(m, dagen, b['normaal'])
         if v:
@@ -128,8 +128,9 @@ def maandblok(manifest, tabel, cel, klein):
     naam = MAAND[a.month - 1]
     verschil = round(x['TG'][0], 1) - round(x['TG'][1], 1)
     (wv, wd), (kv, kd) = x['warm'], x['koud']
-    if x['heel']:
-        kop, begin = f'Terugblik op {naam}', f'{naam.capitalize()} was in De Bilt'
+    voorbij = x['heel'] or manifest['publishedAt'][:7] != x['tot'][:7]
+    if voorbij:
+        kop, begin = f'{naam.capitalize()} {a.year}', f'{naam.capitalize()} was in De Bilt'
     else:
         kop, begin = f'{naam.capitalize()} tot nu toe', f'{naam.capitalize()} is in De Bilt tot nu toe'
     warmste = 'zachtste' if a.month in (11, 12, 1, 2, 3) else 'warmste'
@@ -150,14 +151,17 @@ def jaarblok(manifest, tabel, cel, klein):
               f'❄️ <strong>Koudste nacht:</strong> {d(x["koud"])}, {nl(x["koud"][0])}°',
               f'💧 <strong>Natste dag:</strong> {d(x["nat"])}, {nl(x["nat"][0])} mm',
               f'☀️ <strong>Zonnigste dag:</strong> {d(x["zon"])}, {nl(x["zon"][0])} uur zon',
-              f'😎 <strong>20 graden of meer:</strong> {tel(n["warm"], "dag", "dagen")}, waarvan {n["zomers"]} met 25 graden of meer en {n["tropisch"]} met 30 graden of meer',
               f'🧊 <strong>Vorst:</strong> {tel(n["vorst"], "dag", "dagen")}' + (f', waarvan {n["ijs"]} waarop het de hele dag bleef vriezen' if n['ijs'] else '')]
+    if n['warm']:
+        erbij = ' en '.join(t for t in (f'{n["zomers"]} met 25 graden of meer' if n['zomers'] else '', f'{n["tropisch"]} met 30 graden of meer' if n['tropisch'] else '') if t)
+        regels.insert(4, f'😎 <strong>20 graden of meer:</strong> {tel(n["warm"], "dag", "dagen")}' + (f', waarvan {erbij}' if erbij else ''))
     for soort, icoon, kop in (('warm', '🏆', 'Warmterecords'), ('koud', '🏆', 'Kouderecords')):
         rs = r[soort]
         if rs:
             top = sorted(rs, key=lambda q: -abs(q[1] - q[2]))[0]
             regels.append(f'{icoon} <strong>{kop} voor de datum:</strong> {len(rs)}. Het ruimst op {dag(date.fromisoformat(top[0]))}: {nl(top[1])}°, het oude record was {nl(top[2])}° uit {top[3]}')
-    begin = f'{x["jaar"]} was in De Bilt' if x['heel'] else f'{x["jaar"]} is in De Bilt tot nu toe'
+    voorbij = x['heel'] or manifest['publishedAt'][:4] != str(x['jaar'])
+    begin = f'{x["jaar"]} was in De Bilt' if voorbij else f'{x["jaar"]} is in De Bilt tot nu toe'
     noot = 'Metingen van het KNMI' + ('' if x['heel'] else f' tot en met {dag(date.fromisoformat(x["tot"]))}') + '. Normaal is het gemiddelde over 1991 tot en met 2020. Dagrecords gelden sinds 1901.'
-    return (f'<h2>Het weer van {x["jaar"]}</h2><p>{escape(begin)} {oordeel(verschil)}.</p>' + vakken(x, tabel, cel)
+    return (f'<h2>Het weer van {x["jaar"]}{"" if voorbij else " tot nu toe"}</h2><p>{escape(begin)} {oordeel(verschil)}.</p>' + vakken(x, tabel, cel)
             + '<ul>' + ''.join(f'<li>{q}</li>' for q in regels) + '</ul>' + klein(noot))

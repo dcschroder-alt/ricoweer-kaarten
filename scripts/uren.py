@@ -29,7 +29,7 @@ def geschaald(manifest):
         lo, hi = min(t), max(t)
         f = (r['max'] - r['min']) / (hi - lo) if hi - lo >= 1 else 0
         for k in temps:
-            uit[k][T] = r['min'] + (ruw[k][T] - lo) * f if .5 <= f <= 2 else ruw[k][T] + (r['max'] + r['min'] - hi - lo) / 2
+            uit[k][T] = r['min'] + (ruw[k][T] - lo) * f if .3 <= f <= 4 else ruw[k][T] + (r['max'] + r['min'] - hi - lo) / 2
         for veld, doel, grens in ((R, r['rain'], 99), (Z, r['sun'], 1)):
             waarden = [ruw[k][veld] for k in som]
             if not all(finite(v) for v in waarden) or sum(waarden) < .05:
