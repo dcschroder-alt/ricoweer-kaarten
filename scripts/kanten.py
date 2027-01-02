@@ -132,5 +132,5 @@ def blok(manifest, plaatje, klein, zacht, rand, inkt):
     if len(W) == 2 and date.fromisoformat(W[0]['d']).weekday() == 5:
         uit += '<h3>Het weekend</h3>' + tabel(''.join(
             f'<td style="width:50%;padding:8px;text-align:center;vertical-align:top;background:#ffffff;border:1px solid {rand};border-radius:8px;color:{inkt};font-size:13px;line-height:1.45"><strong style="font-size:15px">{_dag(x["d"], True)}</strong><br>'
-            f'<span style="{fijn}">overdag {_graden(x["tx"])}<br>{_pct(x["droog"])} kans op droog' + (f'<br>{_pct(x["zon"])} kans op zonnig' if getal(x.get('zon')) else '') + '</span></td>' for x in W))
+            f'<span style="{fijn}">overdag {_graden(x["tx"])}<br>{_pct(x["droog"])} kans op droog' + (f'<br>{_pct(x["zon"])} kans op droog én zonnig' if getal(x.get('zon')) else '') + '</span></td>' for x in W))
     return uit + klein(f'Gemiddeld van {_dag(k["van"])} tot en met {_dag(k["tot"])}, uit {int(k.get("aantal") or 0)} berekeningen van {escape(", ".join(k.get("bronnen") or []))}. Het percentage is het deel van de berekeningen, geen zekerheid.')
