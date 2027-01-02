@@ -212,7 +212,7 @@ def kaarten(manifest):
     return ('<h2>Weerkaart van Nederland</h2><!-- wp:html -->\n<div style="text-align:center;margin:0 0 20px">' + img + '</div>\n<!-- /wp:html -->\n')
 
 
-KNMI_NU = 'https://www.knmi.nl/nederland-nu/weer/waarschuwingen'
+WAARSCHUWING = 'https://www.weeronline.nl/waarschuwing/135'
 
 
 def waarschuwing(manifest, data):
@@ -227,7 +227,7 @@ def waarschuwing(manifest, data):
     delen = [f'{w} {wanneer(d)}' for w, d in redenen]
     lijst = delen[0] if len(delen) == 1 else ', '.join(delen[:-1]) + ' en ' + delen[-1]
     return (f'<p style="background:#fff4d6;border:1px solid #e2b93b;border-left:6px solid #d98a00;border-radius:8px;padding:10px 12px;line-height:1.5;color:{INKT}">'
-            f'⚠️ <strong>Let op:</strong> er is kans op {escape(lijst)}. <a href="{KNMI_NU}">Bekijk of het KNMI een waarschuwing heeft gegeven</a>.</p>')
+            f'⚠️ <strong>Let op:</strong> er is kans op {escape(lijst)}. <a href="{WAARSCHUWING}">Bekijk op Weeronline of er een waarschuwing geldt</a>.</p>')
 
 
 def kort(manifest, data):
@@ -461,7 +461,7 @@ def toelichting(data, eigen):
                    '<p>Vanaf dag zes staat bij neerslag een bandbreedte, zoals 1–6 mm. Daar komt de middelste 60 procent van de berekeningen op uit.</p>'
                    '<p>De vergelijking van weermodellen geldt voor een punt in het midden van het land. De dagrecords zijn die van De Bilt sinds 1901.</p>'
                    '<p>Weerdata: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Metingen: KNMI. Kaartondergrond: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers. '
-                   'Let bij gevaarlijk weer op de <a href="https://www.knmi.nl/nederland-nu/weer/waarschuwingen">waarschuwingen van het KNMI</a>.</p>')
+                   f'Let bij gevaarlijk weer op de <a href="{WAARSCHUWING}">waarschuwingen op Weeronline</a>.</p>')
 
 
 def pagina(data, manifest):
@@ -493,7 +493,7 @@ def pagina(data, manifest):
         rest = (veilig('Dagkaarten', dagkaarten, titel, alineas, manifest, data) or kop + '</h2>' + rest).split('</h2>', 1)[1]
     return ''.join([
         veilig('Weerbeeld', weerbeeld, manifest),
-        klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad · <a href="{KNMI_NU}">Actuele waarschuwingen van het KNMI</a>'),
+        klein(f'Bijgewerkt: {escape(unescape(bijgewerkt))} · Randstad · <a href="{WAARSCHUWING}">Actuele waarschuwingen op Weeronline</a>'),
         kop + '</h2>',
         veilig('Waarschuwing', waarschuwing, manifest, data),
         veilig('In het kort', kort, manifest, data),
