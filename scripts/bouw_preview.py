@@ -179,6 +179,7 @@ async def build_plume_pngs(out, manifest, *, executable_path=None):
 
 async def main():
     out=Path(os.environ.get('OUTPUT_DIR','public'))
+    begonnen=asyncio.get_running_loop().time()
     manifest=json.loads((out/'weerbericht.json').read_text(encoding='utf-8'))
     # Write a validated alternative FIRST, before the independent browser
     # capture or any optional chart/HTML operation can fail.
@@ -256,7 +257,7 @@ async def main():
     try:
         # 'Welke kant kan het op?' uit de app, voor de Randstad. Loopt op de achtergrond.
         from kanten import haal as haal_kanten
-        kantentaak=asyncio.create_task(asyncio.wait_for(haal_kanten(),timeout=110))
+        kantentaak=asyncio.create_task(asyncio.wait_for(haal_kanten(),timeout=200))
     except Exception as exc:
         warn('Langetermijnkansen niet gestart',exc)
     try:
@@ -419,8 +420,12 @@ async def main():
         from kanten import bewaard as bewaarde_kanten
         manifest.pop('kanten',None)
         try:
-            manifest['kanten']=await kantentaak
+            # De hele stap mag zeven minuten duren; hier hooguit tot vijf minuten wachten.
+            over=max(1,300-(asyncio.get_running_loop().time()-begonnen))
+            manifest['kanten']=await asyncio.wait_for(kantentaak,timeout=over)
+            manifest.pop('kantenMelding',None)
         except Exception as exc:
+            manifest['kantenMelding']=f'{type(exc).__name__}: {exc}'[:200]
             oud=bewaarde_kanten(previous)
             if not oud:
                 raise

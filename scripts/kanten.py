@@ -4,8 +4,9 @@ Opent de app, zet de plaats op het midden van de Randstad en leest de uitkomst u
 (rwLang.kort, vanaf app v159). Alleen de ensembleverzoeken gaan door; de rest van de
 app hoeft hier niets op te halen. Mislukt het, dan geldt de vorige uitkomst (hooguit 18 uur oud).
 """
-import json
+import asyncio
 import math
+import time
 from datetime import date, datetime
 from html import escape
 from zoneinfo import ZoneInfo
@@ -19,7 +20,7 @@ KLEUR = {1: ['#2b7a78'], 2: ['#c8322f', '#1f6fb2'], 3: ['#c8322f', '#2b8a5f', '#
 
 LEES = r"""async()=>{
   const wacht=ms=>new Promise(r=>setTimeout(r,ms));let D=null;
-  for(let i=0;i<30;i++){
+  for(let i=0;i<50;i++){
     D=await window.rwPluim.haal();
     if(D?.lt&&D.klaar)break;
     await wacht(3000);
@@ -48,6 +49,28 @@ def goed(k):
         return False
 
 
+async def pluim(route, einde, wacht=(0, 22, 26)):
+    """Een ensembleverzoek; bij een volle limiet of storing even wachten en opnieuw (de app wacht 90 seconden)."""
+    model = route.request.url.split('models=')[-1].split('&')[0]
+    for poging, seconden in enumerate(wacht):
+        if poging and time.monotonic() + seconden > einde:
+            break   # geen tijd meer; liever zonder dit model dan helemaal niets
+        await asyncio.sleep(seconden)
+        try:
+            antwoord = await route.fetch(timeout=28000)
+            if antwoord.ok or antwoord.status == 400 or poging == len(wacht) - 1:
+                if not antwoord.ok:
+                    print(f'::warning::Pluim {model}: HTTP {antwoord.status}', flush=True)
+                return await route.fulfill(response=antwoord)
+            print(f'Pluim {model}: HTTP {antwoord.status}, poging {poging + 1}', flush=True)
+        except Exception as fout:
+            print(f'Pluim {model}: {type(fout).__name__}, poging {poging + 1}', flush=True)
+    try:
+        await route.abort()
+    except Exception:
+        pass   # de pagina is al dicht
+
+
 async def haal(url=APP):
     from playwright.async_api import async_playwright
     async with async_playwright() as p:
@@ -55,11 +78,14 @@ async def haal(url=APP):
         try:
             context = await browser.new_context(timezone_id='Europe/Amsterdam', locale='nl-NL', service_workers='block')
             page = await context.new_page()
+            einde = time.monotonic() + 110
 
             async def filter_(route):
                 u = route.request.url
                 if 'open-meteo.com' in u and '/v1/ensemble' not in u:
                     await route.abort()
+                elif '/v1/ensemble' in u:
+                    await pluim(route, einde)
                 else:
                     await route.continue_()
             await page.route('**/*', filter_)
@@ -132,5 +158,5 @@ def blok(manifest, plaatje, klein, zacht, rand, inkt):
     if len(W) == 2 and date.fromisoformat(W[0]['d']).weekday() == 5:
         uit += '<h3>Het weekend</h3>' + tabel(''.join(
             f'<td style="width:50%;padding:8px;text-align:center;vertical-align:top;background:#ffffff;border:1px solid {rand};border-radius:8px;color:{inkt};font-size:13px;line-height:1.45"><strong style="font-size:15px">{_dag(x["d"], True)}</strong><br>'
-            f'<span style="{fijn}">overdag {_graden(x["tx"])}<br>{_pct(x["droog"])} kans op droog' + (f'<br>{_pct(x["zon"])} kans op droog én zonnig' if getal(x.get('zon')) else '') + '</span></td>' for x in W))
+            f'<span style="{fijn}">overdag {_graden(x["tx"])}<br>{_pct(x["droog"])} kans op droog' + (f'<br>{_pct(x["zon"])} kans op droog én zonnig' if getal(x.get('zon')) and x['zon'] <= x['droog'] + 2 else '') + '</span></td>' for x in W))
     return uit + klein(f'Gemiddeld van {_dag(k["van"])} tot en met {_dag(k["tot"])}, uit {int(k.get("aantal") or 0)} berekeningen van {escape(", ".join(k.get("bronnen") or []))}. Het percentage is het deel van de berekeningen, geen zekerheid.')
