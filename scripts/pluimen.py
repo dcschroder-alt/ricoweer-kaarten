@@ -126,6 +126,39 @@ def stappen(laag, hoog, keuze=(1, 2, 5, 10, 20, 25, 50), doel=5):
     return [a + i * stap for i in range(int(round((b - a) / stap)) + 1)]
 
 
+def temp_zin(rij):
+    """Het verloop van de maxima in gewone taal: weinig, geleidelijk, een sprong of eerst op en dan neer."""
+    week = lambda i: ('maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag')[date.fromisoformat(rij[i][0]).weekday()]
+    # Boven de week is alleen de naam niet genoeg.
+    dag = lambda i: week(i) if i < 7 else f'{week(i)} {date.fromisoformat(rij[i][0]).day}'
+    w = [v for _, v in rij]
+    n = len(w) - 1
+    tussen = lambda a: (lambda q: f'rond {nl(q[0])}°' if nl(q[0]) == nl(q[-1]) else f'tussen {nl(q[0])} en {nl(q[-1])}°')(sorted(a))
+    if max(w) - min(w) < 1.5:
+        return f'De temperatuur verandert weinig, met maxima {tussen(w)}.'
+    verschil = w[-1] - w[0]
+    op = 1 if verschil >= 0 else -1
+    woord = {1: 'zachter', -1: 'kouder'}
+    # Grootste beweging tegen de richting in.
+    terug = max((op * (w[i] - w[k]) for i in range(n) for k in range(i + 1, n + 1)), default=0)
+    if abs(verschil) >= 1.5 and terug < 1.5:
+        sprong = max(range(1, n + 1), key=lambda i: op * (w[i] - w[i - 1]))
+        if n > 1 and op * (w[sprong] - w[sprong - 1]) >= max(2.5, .6 * abs(verschil)):
+            if sprong == 1:
+                return f'Vanaf {dag(1)} is het duidelijk {woord[op]}: van {nl(w[0])}° naar {nl(w[1])}°.'
+            return f'Tot en met {dag(sprong - 1)} liggen de maxima {tussen(w[:sprong])}. {dag(sprong).capitalize()} wordt het duidelijk {woord[op]}, met {nl(w[sprong])}°.'
+        return f'Het wordt geleidelijk {woord[op]}: maxima van {nl(w[0])}° naar {nl(w[-1])}°.'
+    for teken in (1, -1):
+        k = max(range(n + 1), key=lambda i: teken * w[i])
+        if not 0 < k < n:
+            continue
+        # Gaat het onderweg nog eens flink op en neer, dan is 'eerst ... daarna' te mooi.
+        slinger = max([teken * (w[i] - w[j]) for i in range(k) for j in range(i + 1, k + 1)] + [teken * (w[j] - w[i]) for i in range(k, n) for j in range(i + 1, n + 1)])
+        if slinger < 2 and teken * (w[k] - w[0]) >= 1.5 and teken * (w[k] - w[-1]) >= 1.5:
+            return f'Het wordt eerst {woord[teken]}, met {nl(w[k])}° op {dag(k)}. Daarna wordt het weer {woord[-teken]}, tot {nl(w[-1])}° aan het eind.'
+    return f'De temperatuur wisselt, met maxima {tussen(w)}.'
+
+
 def temperatuur(D, dagen):
     tx, tn = [band(D['tx'].get(d)) for d in dagen], [band(D['tn'].get(d)) for d in dagen]
     alles = [w for v in tx + tn if v for w in v]
@@ -144,11 +177,7 @@ def temperatuur(D, dagen):
         if tn[i]: s.halo(s.x(i), min(onder - 2, y(tn[i][1]) + 19), f'{nl(tn[i][1])}°', 14, '#1a5c94')
     s.dagen_as(onder + 18)
     e, l = next(v for v in tx if v), [v for v in tx if v][-1]
-    verschil = l[1] - e[1]
-    zin = 'De temperatuur verandert weinig' if abs(verschil) < 1.5 else f'Het wordt geleidelijk {"kouder" if verschil < 0 else "zachter"}'
-    heel_ = sorted((nl(v[1]) for v in tx if v), key=lambda q: int(str(q).replace('−', '-')))
-    zin += (f': maxima van {nl(e[1])}° naar {nl(l[1])}°.' if abs(verschil) >= 1.5 else
-            f', met maxima rond {heel_[0]}°.' if heel_[0] == heel_[-1] else f', met maxima tussen {heel_[0]} en {heel_[-1]}°.')
+    zin = temp_zin([(d, v[1]) for d, v in zip(dagen, tx) if v])
     breed = l[2] - l[0]
     if breed >= 4:
         zin += f' Aan het eind loopt de verwachting uiteen van {nl(l[0])} tot {nl(l[2])}°.'
