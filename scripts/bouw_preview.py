@@ -230,6 +230,12 @@ async def main():
         previous=None
         warn('Vorige publicatie niet beschikbaar',exc)
     try:
+        # Goede pluimen bewaren; zijn ze deze ronde niet opgehaald, dan de vorige gebruiken.
+        from pluimreserve import regel
+        print('Pluimen:',await asyncio.wait_for(asyncio.to_thread(regel,out,manifest,BASE),timeout=15),flush=True)
+    except Exception as exc:
+        warn('Pluimreserve niet verwerkt',exc)
+    try:
         # Kansen op sneeuw en windstoten uit de pluimen, voor de tekst.
         pluim=json.loads((out/'pluimdata.json').read_text(encoding='utf-8'))
         manifest['kansen']={**{k:pluim['kans'][k] for k in ('sneeuw','vorst','t25','t30','g75','ijs','t20','r10') if k in pluim['kans']},'stoten':{d:v[1] for d,v in pluim['gust'].items() if v}}

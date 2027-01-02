@@ -871,7 +871,7 @@ async def make_images() -> None:
     });
     if(withDaylight)q.set('daily','daylight_duration');
     const ctl = new AbortController();
-    const timer = setTimeout(()=>ctl.abort(),10000);
+    const timer = setTimeout(()=>ctl.abort(),20000);
     try {
       const response=await fetch('https://ensemble-api.open-meteo.com/v1/ensemble?'+q.toString(),
         {signal:ctl.signal,cache:'no-store'});
@@ -1020,7 +1020,7 @@ async def make_images() -> None:
     const fields=withGusts?['wind_speed_10m','wind_gusts_10m']:['wind_speed_10m'];
     const q=new URLSearchParams({latitude:places.map(p=>p.lat).join(','),longitude:places.map(p=>p.lon).join(','),
       hourly:fields.join(','),models:model,timezone:'Europe/Amsterdam',forecast_days:'16',wind_speed_unit:'kmh'});
-    const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);
+    const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),15000);
     try{
       const response=await fetch('https://ensemble-api.open-meteo.com/v1/ensemble?'+q,{signal:ctl.signal,cache:'no-store'});
       if(!response.ok){
@@ -1062,15 +1062,17 @@ async def make_images() -> None:
       return {model,days,uren,nieuwjaar};
     }finally{clearTimeout(timer)}
   };
+  // Een hapering bij de bron mag niet meteen alle pluimen kosten: na 15 seconden nog een keer.
+  const nogEens=async(naam,f)=>{try{return await f()}catch(err){console.warn(naam+' hapert, tweede poging volgt',String(err));await new Promise(r=>setTimeout(r,15000));return f()}};
   const resultsPromise=Promise.all(models.map(async m=>{
     const [base,depth]=await Promise.all([
-      fetchModel(m).catch(err=>{console.warn('Randstad pluimbron niet bereikbaar',m,String(err));return null}),
+      nogEens('Pluim '+m,()=>fetchModel(m)).catch(err=>{console.warn('Randstad pluimbron niet bereikbaar',m,String(err));return null}),
       fetchSnowDepth(m).catch(err=>{console.warn('Sneeuwdekbron niet beschikbaar',m,String(err));return null})
     ]);
     if(base&&depth){for(const date of dates)base.days[date].snowDepth=depth.days[date]?.snowDepth||[];}
     return base;
   }));
-  const windPromise=Promise.all(models.map(m=>fetchWind(m).catch(err=>{
+  const windPromise=Promise.all(models.map(m=>nogEens('Wind '+m,()=>fetchWind(m)).catch(err=>{
     console.warn('Windpluimbron niet beschikbaar',m,String(err));return null;
   })));
   const results=await resultsPromise;
