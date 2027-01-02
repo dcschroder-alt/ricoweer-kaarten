@@ -252,6 +252,13 @@ async def main():
         nachttaak=asyncio.create_task(asyncio.to_thread(haal_uren))
     except Exception as exc:
         warn('Nachturen niet gestart',exc)
+    kantentaak=None
+    try:
+        # 'Welke kant kan het op?' uit de app, voor de Randstad. Loopt op de achtergrond.
+        from kanten import haal as haal_kanten
+        kantentaak=asyncio.create_task(asyncio.wait_for(haal_kanten(),timeout=110))
+    except Exception as exc:
+        warn('Langetermijnkansen niet gestart',exc)
     try:
         # Eigen weersymbolen; zonder deze bestanden gebruikt de pagina gewone tekens.
         from symbolen import maak_symbolen
@@ -408,6 +415,21 @@ async def main():
         await asyncio.wait_for(maak_ec46(out,manifest),timeout=25)
     except Exception as exc:
         warn('Nieuw EC46-beeld niet gemaakt; bestaand beeld blijft',exc)
+    try:
+        from kanten import bewaard as bewaarde_kanten
+        manifest.pop('kanten',None)
+        try:
+            manifest['kanten']=await kantentaak
+        except Exception as exc:
+            oud=bewaarde_kanten(previous)
+            if not oud:
+                raise
+            manifest['kanten']=oud
+            print(f'Langetermijnkansen van vorige publicatie gebruikt ({type(exc).__name__}: {exc})',flush=True)
+        write_json(out/'weerbericht.json',manifest)
+        print('Welke kant kan het op:',manifest['kanten']['zin'],flush=True)
+    except Exception as exc:
+        warn('Welke kant kan het op niet beschikbaar',exc)
     try:
         # De weerkaart uit de app, met dezelfde scan; geen nieuwe weerdata.
         from kaart_app import maak

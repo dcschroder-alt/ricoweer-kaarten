@@ -367,6 +367,16 @@ def seizoenswijzer(manifest):
     return wijzerblok(manifest, klein, ZACHT, RAND)
 
 
+def kantenblok(manifest):
+    from kanten import blok
+
+    def plaatje(code, teken):
+        bestand = (manifest.get('symbolen') or {}).get(code)
+        return (f'<img src="{BASE}{bestand}" alt="" width="52" height="52" style="width:52px;height:52px;margin:2px auto"/><br>' if bestand
+                else f'<span style="font-size:28px;line-height:1.5">{teken}</span><br>')
+    return blok(manifest, plaatje, klein, ZACHT, RAND, INKT)
+
+
 def feestdagen(manifest):
     rijen = valid(manifest.get('days', []))
     if not rijen:
@@ -511,6 +521,7 @@ def pagina(data, manifest):
         veilig('Deze datum vroeger', datumblok, manifest),
         veilig('Oud en nieuw', oudjaar, manifest),
         veilig('Weerkaart', kaarten, manifest),
+        veilig('Welke kant kan het op', kantenblok, manifest),
         veilig('Seizoenswijzer', seizoenswijzer, manifest),
         veilig('Feestdagen', feestdagen, manifest),
         veilig('Uitschieters', uitschieters, manifest),
