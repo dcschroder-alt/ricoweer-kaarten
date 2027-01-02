@@ -438,7 +438,7 @@ async def main():
     try:
         # De weerkaart uit de app, met dezelfde scan; geen nieuwe weerdata.
         from kaart_app import maak
-        nieuw=await asyncio.wait_for(maak(out,manifest),timeout=55)
+        nieuw=await asyncio.wait_for(maak(out,manifest),timeout=70)
         write_json(out/'weerbericht.json',nieuw)
         manifest.update(nieuw)
     except Exception as exc:

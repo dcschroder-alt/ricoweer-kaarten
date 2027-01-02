@@ -209,7 +209,16 @@ def kaarten(manifest):
         if soort and re.fullmatch(r'kaart-[a-z]+\.png', x.get('bestand') or ''):
             alt = f"Kaart met de {soort} op {label(date.fromisoformat(x['dag']))}"
             img += f'<img src="{BASE}{x["bestand"]}" alt="{escape(alt, quote=True)}" loading="lazy" style="{stijl}"/>'
-    return ('<h2>Weerkaart van Nederland</h2><!-- wp:html -->\n<div style="text-align:center;margin:0 0 20px">' + img + '</div>\n<!-- /wp:html -->\n')
+    # Korte verwachting voor het hele land, per dag van de kaarten.
+    vandaag, tekst = datetime.fromisoformat(manifest['publishedAt']).date(), ''
+    for x in manifest.get('landweer') or []:
+        d = date.fromisoformat(x['dag'])
+        if d >= vandaag and x.get('tekst'):
+            n = (d - vandaag).days
+            kop = {0: 'Vandaag', 1: 'Morgen', 2: 'Overmorgen'}.get(n)
+            kop = f'{kop}, {label(d)}' if kop else label(d).capitalize()
+            tekst += f'<p><strong>{escape(kop)}</strong><br>{escape(x["tekst"])}</p>'
+    return ('<h2>Weerkaart van Nederland</h2>' + tekst + '<!-- wp:html -->\n<div style="text-align:center;margin:0 0 20px">' + img + '</div>\n<!-- /wp:html -->\n')
 
 
 WAARSCHUWING = 'https://www.weeronline.nl/waarschuwing/135'

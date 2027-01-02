@@ -100,9 +100,27 @@ TEKEN_JS = r"""async ({pack, dag, land, plaatsen, laag = 'sky'}) => {
 }"""
 
 
+# De begintijd van de neerslag, met dezelfde berekening en zin als onder de weerkaart in de app.
+REGEN_JS = r"""async dagen => {
+  await ricoHaalRegentijd();
+  if (!ricoRegenData) return {};
+  const uit = {}, oud = [ricoMapDate, ricoMapType, ricoMapPoints], el = document.getElementById('rmRegen');
+  try { for (const dag of dagen) {
+    const d = ricoMapDays().find(x => x.date === dag); if (!d) continue;
+    ricoMapDate = dag; ricoMapType = 'sky'; ricoMapPoints = ricoDayPts(d); ricoRegenZin();
+    if (!el.hidden && el.textContent) uit[dag] = el.textContent;
+  } } finally { [ricoMapDate, ricoMapType, ricoMapPoints] = oud; }
+  return uit;
+}"""
+
+
 async def teken(context, uit, dagen, pack, app=APP):
     async def stop(route):
-        await route.abort()
+        # Alleen het kleine verzoek voor de regentijden mag door.
+        if 'api.open-meteo.com/v1/forecast' in route.request.url and 'hourly=precipitation&' in route.request.url and 'forecast_days=6' in route.request.url:
+            await route.fallback()
+        else:
+            await route.abort()
     await context.route(lambda url: 'open-meteo.com' in url or 'knmi.nl' in url or 'weerstatistieken' in url or 'jina.ai' in url, stop)
     waarde = json.dumps(json.dumps(pack, separators=(',', ':')))
     await context.add_init_script(script=f'try{{localStorage.setItem({json.dumps(SCAN_KEY)},{waarde})}}catch(e){{}}')
@@ -122,6 +140,20 @@ async def teken(context, uit, dagen, pack, app=APP):
             raise ValueError('Weerkaart-PNG lijkt leeg')
         klaar[f'kaart_{naam}'] = doel.name
         print(f'Weerkaart {naam} ({dag}): {info["plaatsen"]} plaatsen', flush=True)
+    # Korte verwachting voor het hele land; mag de kaarten nooit tegenhouden.
+    klaar['land'] = []
+    try:
+        from landweer import maak as landtekst
+        try:
+            regen = await asyncio.wait_for(page.evaluate(REGEN_JS, list(dagen.values())), timeout=14)
+        except Exception as fout:
+            regen = {}
+            print(f'Regentijden niet beschikbaar: {type(fout).__name__}', flush=True)
+        klaar['land'] = landtekst(pack, list(dagen.values()), regen)
+        for x in klaar['land']:
+            print(f'Nederland {x["dag"]}: {x["tekst"]}', flush=True)
+    except Exception as fout:
+        print(f'::warning::Landelijke tekst overgeslagen: {type(fout).__name__}: {fout}', flush=True)
     # De extra kaart mag de gewone kaarten nooit tegenhouden.
     klaar['extra'] = []
     for laag, dag in extra_lagen(pack, set(dagen.values())):
@@ -151,5 +183,5 @@ async def maak(uit, manifest):
             klaar = await teken(context, uit, dagen, pack)
         finally:
             await browser.close()
-    extra = klaar.pop('extra', [])
-    return {**manifest, 'kaartExtra': extra, 'assets': {**manifest.get('assets', {}), **klaar}, 'kaartDagen': list(dagen.values())}
+    extra, land = klaar.pop('extra', []), klaar.pop('land', [])
+    return {**manifest, 'kaartExtra': extra, 'landweer': land, 'assets': {**manifest.get('assets', {}), **klaar}, 'kaartDagen': list(dagen.values())}
