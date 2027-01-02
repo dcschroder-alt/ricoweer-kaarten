@@ -46,9 +46,16 @@ def _neerslag(vak, Z, sneeuw):
         return f'{hoofd(_in(licht))} valt {iets}, elders blijft het vrijwel droog.', True
     rest = [n for n in r if n not in nat]
     if rest:
-        droog = all(r[n] < .8 for n in rest)
-        elders = 'elders' if len(rest) > 2 else _in(rest)
-        return f'Vooral {_in(nat)} {wat}, {elders} ' + ('blijft het meestal droog.' if droog else 'valt er minder.'), True
+        droog, minder = [n for n in rest if r[n] < .5], [n for n in rest if r[n] >= .5]
+        if all(r[n] < .8 for n in rest):
+            droog, minder = rest, []
+        if not minder:
+            slot = ('elders' if len(rest) > 2 else _in(rest)) + ' blijft het meestal droog.'
+        elif droog:
+            slot = f'{_in(droog)} blijft het meestal droog.'
+        else:
+            slot = ('elders' if len(rest) > 2 else _in(rest)) + ' valt er minder.'
+        return f'Vooral {_in(nat)} {wat}, {slot}', True
     meest = [n for n, v in r.items() if v >= .85 * hoog]
     if hoog >= 4 and hoog >= 1.8 * laag and len(meest) <= 2:
         return f'In het hele land {wat}, het meest {_in(meest)}.', True

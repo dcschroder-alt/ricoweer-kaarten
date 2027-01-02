@@ -376,6 +376,14 @@ def seizoenswijzer(manifest):
     return wijzerblok(manifest, klein, ZACHT, RAND)
 
 
+def verschilblok(manifest):
+    """Alleen als de weermodellen het over de eerstvolgende neerslag echt niet eens zijn."""
+    from kanten import verschil
+    zin = verschil(manifest)
+    return (f'<p style="background:#ffffff;border:1px solid {RAND};border-left:5px solid #d98200;border-radius:8px;padding:10px 12px;line-height:1.55;color:{INKT}">'
+            f'🧭 <strong>Nog onzeker:</strong> {escape(zin[0].lower() + zin[1:])}</p>') if zin else ''
+
+
 def kantenblok(manifest):
     from kanten import blok
 
@@ -520,6 +528,7 @@ def pagina(data, manifest):
         veilig('Dagstrook', dagstrook, manifest, data),
         '<h2>Het weerbericht</h2>',
         rest,
+        veilig('Nog onzeker', verschilblok, manifest),
         veilig('Verder vooruit', regional_outlook, data, manifest).replace(' · Randstad:', ':'),
         veilig('Kust en binnenland', kustblok, manifest),
         veilig('Uurgrafiek', uurgrafiek, manifest),

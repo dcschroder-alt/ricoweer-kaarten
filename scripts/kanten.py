@@ -26,7 +26,10 @@ LEES = r"""async()=>{
     await wacht(3000);
   }
   if(!D?.lt)return null;
-  return {...window.rwLang.kort(D.lt),at:new Date(D.at).toISOString()};
+  // Verschillen de modellen echt over de eerstvolgende neerslag? (vanaf app v162)
+  let verschil=null;const R=window.rwModelRegen;
+  if(R?.verschil)try{for(let i=0;i<8&&R.verschil()===undefined;i++){await R.haal();await wacht(1500)}verschil=R.verschil()||null}catch(e){}
+  return {...window.rwLang.kort(D.lt),verschil,at:new Date(D.at).toISOString()};
 }"""
 
 
@@ -82,7 +85,7 @@ async def haal(url=APP):
 
             async def filter_(route):
                 u = route.request.url
-                if 'open-meteo.com' in u and '/v1/ensemble' not in u:
+                if 'open-meteo.com' in u and '/v1/ensemble' not in u and 'hourly=precipitation,snowfall,temperature_2m' not in u:
                     await route.abort()
                 elif '/v1/ensemble' in u:
                     await pluim(route, einde)
@@ -160,3 +163,14 @@ def blok(manifest, plaatje, klein, zacht, rand, inkt):
             f'<td style="width:50%;padding:8px;text-align:center;vertical-align:top;background:#ffffff;border:1px solid {rand};border-radius:8px;color:{inkt};font-size:13px;line-height:1.45"><strong style="font-size:15px">{_dag(x["d"], True)}</strong><br>'
             f'<span style="{fijn}">overdag {_graden(x["tx"])}<br>{_pct(x["droog"])} kans op droog' + (f'<br>{_pct(x["zon"])} kans op droog én zonnig' if getal(x.get('zon')) and x['zon'] <= x['droog'] + 2 else '') + '</span></td>' for x in W))
     return uit + klein(f'Gemiddeld van {_dag(k["van"])} tot en met {_dag(k["tot"])}, uit {int(k.get("aantal") or 0)} berekeningen van {escape(", ".join(k.get("bronnen") or []))}. Het percentage is het deel van de berekeningen, geen zekerheid.')
+
+
+def verschil(manifest):
+    """Zin als de modellen sterk verschillen over de eerstvolgende neerslag; alleen uit een verse berekening."""
+    k = manifest.get('kanten') or {}
+    v, nu = k.get('verschil'), datetime.fromisoformat(manifest['publishedAt'])
+    if not isinstance(v, dict) or not isinstance(v.get('zin'), str) or not 40 < len(v['zin']) < 500 or not k.get('at'):
+        return ''
+    oud = (nu - datetime.fromisoformat(k['at'].replace('Z', '+00:00'))).total_seconds() / 3600
+    begin = datetime.fromisoformat(v['begin'])
+    return v['zin'] if oud <= 4 and begin > nu.astimezone(ZoneInfo('Europe/Amsterdam')).replace(tzinfo=None) else ''
